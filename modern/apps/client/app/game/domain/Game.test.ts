@@ -133,9 +133,10 @@ describe("Game", () => {
     expect(() => game.playCard("p1", invalid.id)).toThrow("Cannot play this card");
   });
 
-  it("marks an empty deck as a draw without choosing a winner", () => {
+  it("marks a draw only when both the deck and the discard pile are empty", () => {
     const state = stateFor();
     state.deck = [];
+    state.discardPile = [];
     const before = structuredClone(state);
     const game = Game.from(state, []);
 
@@ -145,6 +146,39 @@ describe("Game", () => {
     expect(game.getState().winnerPlayerId).toBeNull();
     expect(game.getState().hands).toEqual(before.hands);
     expect(game.getState().currentTurnPlayerId).toBe(before.currentTurnPlayerId);
+  });
+
+  it("reshuffles the discard pile into the deck and keeps drawing", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [card("discard-1"), card("discard-2"), card("discard-3")];
+    const handBefore = state.hands.p1?.length ?? 0;
+    const game = Game.from(state, []);
+
+    game.draw("p1");
+
+    const next = game.getState();
+    expect(next.status).toBe("playing");
+    expect(next.winnerPlayerId).toBeNull();
+    expect(next.hands.p1).toHaveLength(handBefore + 1);
+    expect(next.discardPile).toEqual([]);
+    expect(next.deck).toHaveLength(2);
+    const drawn = next.hands.p1?.at(-1);
+    expect(["discard-1", "discard-2", "discard-3"]).toContain(drawn?.id);
+  });
+
+  it("detects another player reaching zero cards, not only the actor", () => {
+    const state = stateFor();
+    state.hands.p2 = [];
+    const playable = firstCard(state);
+    playable.color = "red";
+    playable.number = 1;
+    const game = Game.from(state, []);
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().status).toBe("finished");
+    expect(game.getState().winnerPlayerId).toBe("p2");
   });
 
   it("normalizes legacy states without status fields", () => {

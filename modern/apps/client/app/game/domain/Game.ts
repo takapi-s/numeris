@@ -12,6 +12,20 @@ function normalizeState(state: GameState): GameState {
   return legacyState;
 }
 
+/** Fisher-Yates。legacy/src/hooks/useGameLogic.ts の shuffle と同じ並べ方。 */
+function shuffle<T>(cards: T[]): T[] {
+  const result = [...cards];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const left = result[i];
+    const right = result[j];
+    if (left === undefined || right === undefined) continue;
+    result[i] = right;
+    result[j] = left;
+  }
+  return result;
+}
+
 export class Game {
   constructor(
     private state: GameState,
@@ -40,6 +54,13 @@ export class Game {
     const actorHand = hand ?? [];
     if (!hand) this.state.hands[actorPlayerId] = actorHand;
     for (let i = 0; i < n; i++) {
+      // legacy と同じく、山札が尽きたら捨て札を丸ごと再シャッフルして山札に戻す。
+      // 捨て札も空のときだけ引き分けで終了する。
+      if (this.state.deck.length === 0 && !this.reshuffleDiscardIntoDeck()) {
+        this.state.status = "draw";
+        this.state.winnerPlayerId = null;
+        return;
+      }
       const c = this.state.deck.shift();
       if (!c) {
         this.state.status = "draw";
@@ -77,13 +98,32 @@ export class Game {
 
     if (ability) applyOnPlay(this.state, ability, { actorPlayerId });
 
-    if (hand.length === 0) {
+    // legacy と同じく、プレイした本人だけでなく turnOrder 全員の手札を走査する。
+    const winner = this.findWinner();
+    if (winner) {
       this.state.status = "finished";
-      this.state.winnerPlayerId = actorPlayerId;
+      this.state.winnerPlayerId = winner;
       return;
     }
 
     this.endTurn();
+  }
+
+  /** legacy/src/hooks/useGameLogic.ts:456-472 と同じく、捨て札を丸ごと山札へ戻す。 */
+  private reshuffleDiscardIntoDeck(): boolean {
+    if (this.state.discardPile.length === 0) return false;
+    this.state.deck = shuffle(this.state.discardPile);
+    this.state.discardPile = [];
+    return true;
+  }
+
+  /** legacy/src/hooks/useGameLogic.ts:419-428 と同じく、turnOrder 順に最初の手札0を勝者とする。 */
+  private findWinner(): string | null {
+    for (const playerId of this.state.turnOrder) {
+      const hand = this.state.hands[playerId] ?? [];
+      if (hand.length === 0) return playerId;
+    }
+    return null;
   }
 
   private assertTurn(playerId: string) {
