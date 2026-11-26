@@ -10,6 +10,7 @@ export type GameCard = {
 };
 
 export type TurnDirection = 1 | -1;
+export type GameStatus = "playing" | "finished" | "draw";
 
 export type GameState = {
   version: 1;
@@ -23,5 +24,6 @@ export type GameState = {
   hands: Record<string, GameCard[]>; // playerId -> cards
   appliedTraits: Record<string, number>; // key -> lastAppliedTurnNumber
   turnNumber: number;
+  status: GameStatus;
+  winnerPlayerId: string | null;
 };
-

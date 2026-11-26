@@ -1,0 +1,160 @@
+import { describe, expect, it } from "vitest";
+import type { AbilityDefinition } from "../abilities/AbilityTypes";
+import { Game, makeInitialState } from "./Game";
+import type { GameCard } from "./GameState";
+
+const firstCard = (state: ReturnType<typeof makeInitialState>, playerId = "p1"): GameCard => {
+  const value = state.hands[playerId]?.[0];
+  if (!value) throw new Error("Fixture card is missing");
+  return value;
+};
+
+const card = (id: string, color: GameCard["color"] = "red", number = 1): GameCard => ({
+  id,
+  color,
+  number,
+});
+
+const abilities: AbilityDefinition[] = [
+  {
+    name: "reverse",
+    title: "Reverse turn order",
+    onPlayEffects: [{ type: "reverseTurnOrder" }],
+  },
+];
+
+const stateFor = (overrides: Partial<ReturnType<typeof makeInitialState>> = {}) =>
+  makeInitialState({
+    players: [
+      { playerId: "p1", displayName: "One" },
+      { playerId: "p2", displayName: "Two" },
+      { playerId: "p3", displayName: "Three" },
+    ],
+    deck: [
+      card("deal-1"),
+      card("deal-2"),
+      card("deal-3"),
+      card("deal-4"),
+      card("deal-5"),
+      card("deal-6"),
+      card("deal-7"),
+      card("deal-8"),
+      card("deal-9"),
+      card("deal-10"),
+      card("deal-11"),
+      card("deal-12"),
+      card("deal-13"),
+      card("deal-14"),
+      card("deal-15"),
+      card("deal-16"),
+      card("deal-17"),
+      card("deal-18"),
+      card("deal-19"),
+      card("deal-20"),
+      card("deal-21"),
+      card("top", "red", 1),
+    ],
+    ...overrides,
+  });
+
+describe("Game", () => {
+  it("deals seven cards per player and starts in playing status", () => {
+    const state = stateFor();
+
+    expect(state.hands.p1).toHaveLength(7);
+    expect(state.hands.p2).toHaveLength(7);
+    expect(state.hands.p3).toHaveLength(7);
+    expect(state.status).toBe("playing");
+    expect(state.winnerPlayerId).toBeNull();
+  });
+
+  it("moves to the next player after a valid play in forward direction", () => {
+    const state = stateFor();
+    const game = Game.from(state, []);
+    const playable = firstCard(state);
+    playable.color = "red";
+    playable.number = 1;
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+    expect(game.getState().direction).toBe(1);
+  });
+
+  it("uses the reversed direction after a reverse ability", () => {
+    const state = stateFor();
+    const reverseCard = firstCard(state);
+    reverseCard.abilityName = "reverse";
+    reverseCard.color = "red";
+    reverseCard.number = 1;
+    const game = Game.from(state, abilities);
+
+    game.playCard("p1", reverseCard.id);
+
+    expect(game.getState().direction).toBe(-1);
+    expect(game.getState().currentTurnPlayerId).toBe("p3");
+  });
+
+  it("finishes with the player who reaches zero cards as the winner", () => {
+    const state = stateFor();
+    const winningCard = card("winning", "red", 1);
+    state.hands.p1 = [winningCard];
+    const game = Game.from(state, []);
+
+    game.playCard("p1", winningCard.id);
+
+    expect(game.getState().status).toBe("finished");
+    expect(game.getState().winnerPlayerId).toBe("p1");
+    expect(game.getState().currentTurnPlayerId).toBe("p1");
+  });
+
+  it("does not change state after the game has finished", () => {
+    const state = stateFor();
+    const winningCard = card("winning", "red", 1);
+    state.hands.p1 = [winningCard];
+    const game = Game.from(state, []);
+    game.playCard("p1", winningCard.id);
+    const snapshot = structuredClone(game.getState());
+
+    game.playCard("p1", winningCard.id);
+    game.draw("p1");
+    game.pass("p1");
+
+    expect(game.getState()).toEqual(snapshot);
+  });
+
+  it("rejects a card that matches neither the color nor the number", () => {
+    const state = stateFor();
+    const invalid = firstCard(state);
+    invalid.color = "blue";
+    invalid.number = 9;
+    const game = Game.from(state, []);
+
+    expect(() => game.playCard("p1", invalid.id)).toThrow("Cannot play this card");
+  });
+
+  it("marks an empty deck as a draw without choosing a winner", () => {
+    const state = stateFor();
+    state.deck = [];
+    const before = structuredClone(state);
+    const game = Game.from(state, []);
+
+    game.draw("p1");
+
+    expect(game.getState().status).toBe("draw");
+    expect(game.getState().winnerPlayerId).toBeNull();
+    expect(game.getState().hands).toEqual(before.hands);
+    expect(game.getState().currentTurnPlayerId).toBe(before.currentTurnPlayerId);
+  });
+
+  it("normalizes legacy states without status fields", () => {
+    const state = stateFor();
+    const legacyState = Object.fromEntries(
+      Object.entries(state).filter(([key]) => key !== "status" && key !== "winnerPlayerId"),
+    ) as unknown as ReturnType<typeof makeInitialState>;
+    const game = Game.from(legacyState, []);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+  });
+});
