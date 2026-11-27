@@ -194,6 +194,19 @@ describe("アビリティ: ドロー", () => {
     expect(handSize(game.getState(), "p1")).toBe(3);
   });
 
+  it("lightning は出した本人も対象に含む", () => {
+    const state = baseState(3, 2);
+    givePlayable(state, "lightning"); // 出した後 2 枚になる
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(handSize(next, "p1")).toBe(4); // 2 -> +2（自分も対象）
+    expect(handSize(next, "p2")).toBe(4);
+    expect(handSize(next, "p3")).toBe(4);
+  });
+
   it("lightning は手札 2 枚以下のプレイヤーが 2 枚引く", () => {
     const state = baseState(4, 3);
     state.hands.p2 = [card("p2-a"), card("p2-b")];

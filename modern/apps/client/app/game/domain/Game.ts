@@ -8,11 +8,13 @@ function normalizeState(state: GameState): GameState {
     winnerPlayerId?: string | null;
     drawReason?: DrawReason | null;
     stalledTurns?: number;
+    hasDrawnThisTurn?: boolean;
   };
   legacyState.status ??= "playing";
   legacyState.winnerPlayerId ??= null;
   legacyState.drawReason ??= null;
   legacyState.stalledTurns ??= 0;
+  legacyState.hasDrawnThisTurn ??= false;
   return legacyState;
 }
 
@@ -51,9 +53,14 @@ export class Game {
     applyTraitsOnTurnStart(this.state, this.abilitiesByName);
   }
 
+  /**
+   * プレイヤーの任意ドロー。1 ターンに 1 回だけ。
+   * アビリティによる強制ドローは AbilityEngine が手札を直接増やすので、この制限を受けない。
+   */
   draw(actorPlayerId: string, n = 1): void {
     if (this.state.status !== "playing") return;
     this.assertTurn(actorPlayerId);
+    if (this.state.hasDrawnThisTurn) throw new Error("このターンはもう引けません。");
     const hand = this.state.hands[actorPlayerId];
     const actorHand = hand ?? [];
     if (!hand) this.state.hands[actorPlayerId] = actorHand;
@@ -69,6 +76,7 @@ export class Game {
     }
 
     if (drawn > 0) {
+      this.state.hasDrawnThisTurn = true;
       this.markProgress();
       return;
     }
@@ -211,6 +219,8 @@ export class Game {
     if (!nextPlayerId) throw new Error("Turn order is empty");
     this.state.currentTurnPlayerId = nextPlayerId;
     this.state.turnNumber += 1;
+    // 手番が変わったので、そのターンの任意ドローは未使用に戻る。
+    this.state.hasDrawnThisTurn = false;
   }
 }
 
@@ -250,5 +260,6 @@ export function makeInitialState(args: {
     winnerPlayerId: null,
     drawReason: null,
     stalledTurns: 0,
+    hasDrawnThisTurn: false,
   };
 }

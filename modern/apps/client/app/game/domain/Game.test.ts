@@ -261,3 +261,67 @@ describe("Game", () => {
     expect(game.getState().winnerPlayerId).toBeNull();
   });
 });
+
+describe("任意ドローの制限", () => {
+  it("1 ターンに 1 回だけ引ける", () => {
+    const state = stateFor();
+    const game = Game.from(state, []);
+    const before = state.hands.p1?.length ?? 0;
+
+    game.draw("p1");
+    expect(game.getState().hands.p1).toHaveLength(before + 1);
+    expect(game.getState().hasDrawnThisTurn).toBe(true);
+
+    expect(() => game.draw("p1")).toThrow("このターンはもう引けません。");
+    expect(game.getState().hands.p1).toHaveLength(before + 1);
+  });
+
+  it("手番が変わればまた 1 回引ける", () => {
+    const state = stateFor();
+    // stateFor は配り切って山札が空になるため、引ける枚数を用意する
+    state.deck = [card("x1"), card("x2"), card("x3")];
+    const game = Game.from(state, []);
+
+    game.draw("p1");
+    game.pass("p1"); // p2 へ
+
+    expect(game.getState().hasDrawnThisTurn).toBe(false);
+    expect(() => game.draw("p2")).not.toThrow();
+    expect(game.getState().hasDrawnThisTurn).toBe(true);
+  });
+
+  it("アビリティの強制ドローは制限に数えない", () => {
+    const state = stateFor();
+    const drawAbility: AbilityDefinition[] = [
+      { name: "draw", title: "draw", onPlayEffects: [{ type: "draw", target: "next", n: 1 }] },
+    ];
+    state.deck = [card("x1"), card("x2"), card("x3")];
+    const played = card("played", "red", 1);
+    played.abilityName = "draw";
+    state.hands.p1 = [played, ...(state.hands.p1 ?? [])];
+    const game = Game.from(state, drawAbility);
+    const p2Before = state.hands.p2?.length ?? 0;
+
+    game.playCard("p1", played.id); // アビリティで p2 が 1 枚引く
+
+    expect(game.getState().hands.p2).toHaveLength(p2Before + 1);
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+    // p2 の任意ドローはまだ使える
+    expect(game.getState().hasDrawnThisTurn).toBe(false);
+    expect(() => game.draw("p2")).not.toThrow();
+    expect(game.getState().hands.p2).toHaveLength(p2Before + 2);
+  });
+
+  it("引けずにターンを飛ばした場合も次のターンは引ける", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [];
+    const game = Game.from(state, []);
+
+    game.draw("p1"); // 引けずスキップ
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().hasDrawnThisTurn).toBe(false);
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+  });
+});

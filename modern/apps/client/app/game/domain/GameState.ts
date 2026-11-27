@@ -33,4 +33,6 @@ export type GameState = {
   drawReason?: DrawReason | null;
   /** 進捗の無いターンが連続した回数。デッドロック判定に使う。 */
   stalledTurns?: number;
+  /** このターンに任意ドローを済ませたか。1 ターン 1 回の制限に使う。 */
+  hasDrawnThisTurn?: boolean;
 };
