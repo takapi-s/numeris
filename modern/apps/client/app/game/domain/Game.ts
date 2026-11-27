@@ -1,14 +1,18 @@
 import { applyOnPlay, applyTraitsOnTurnStart, canPlayWithTraits } from "../abilities/AbilityEngine";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
-import type { GameCard, GameState, GameStatus } from "./GameState";
+import type { DrawReason, GameCard, GameState, GameStatus } from "./GameState";
 
 function normalizeState(state: GameState): GameState {
   const legacyState = state as GameState & {
     status?: GameStatus;
     winnerPlayerId?: string | null;
+    drawReason?: DrawReason | null;
+    stalledTurns?: number;
   };
   legacyState.status ??= "playing";
   legacyState.winnerPlayerId ??= null;
+  legacyState.drawReason ??= null;
+  legacyState.stalledTurns ??= 0;
   return legacyState;
 }
 
@@ -53,28 +57,32 @@ export class Game {
     const hand = this.state.hands[actorPlayerId];
     const actorHand = hand ?? [];
     if (!hand) this.state.hands[actorPlayerId] = actorHand;
+
+    let drawn = 0;
     for (let i = 0; i < n; i++) {
       // legacy と同じく、山札が尽きたら捨て札を丸ごと再シャッフルして山札に戻す。
-      // 捨て札も空のときだけ引き分けで終了する。
-      if (this.state.deck.length === 0 && !this.reshuffleDiscardIntoDeck()) {
-        this.state.status = "draw";
-        this.state.winnerPlayerId = null;
-        return;
-      }
+      if (this.state.deck.length === 0 && !this.reshuffleDiscardIntoDeck()) break;
       const c = this.state.deck.shift();
-      if (!c) {
-        this.state.status = "draw";
-        this.state.winnerPlayerId = null;
-        return;
-      }
+      if (!c) break;
       actorHand.push(c);
+      drawn += 1;
     }
+
+    if (drawn > 0) {
+      this.markProgress();
+      return;
+    }
+
+    // 山札も捨て札も空で引けない。引き分けにはせず、このターンを飛ばして続行する。
+    this.markStalled();
+    this.advanceTurn();
   }
 
   pass(actorPlayerId: string): void {
     if (this.state.status !== "playing") return;
     this.assertTurn(actorPlayerId);
-    this.endTurn();
+    this.markStalled();
+    this.advanceTurn();
   }
 
   playCard(
@@ -121,17 +129,14 @@ export class Game {
       : { skipNext: false, extraTurn: false };
 
     // legacy と同じく、プレイした本人だけでなく turnOrder 全員の手札を走査する。
-    const winner = this.findWinner();
-    if (winner) {
-      this.state.status = "finished";
-      this.state.winnerPlayerId = winner;
-      return;
-    }
+    this.markProgress();
+    this.resolveHands();
+    if (this.state.status !== "playing") return;
 
     // 「もう一度」は手番を進めない。
     if (control.extraTurn) return;
 
-    this.endTurn(control.skipNext ? 2 : 1);
+    this.advanceTurn(control.skipNext ? 2 : 1);
   }
 
   /** legacy/src/hooks/useGameLogic.ts:456-472 と同じく、捨て札を丸ごと山札へ戻す。 */
@@ -142,13 +147,56 @@ export class Game {
     return true;
   }
 
-  /** legacy/src/hooks/useGameLogic.ts:419-428 と同じく、turnOrder 順に最初の手札0を勝者とする。 */
-  private findWinner(): string | null {
-    for (const playerId of this.state.turnOrder) {
-      const hand = this.state.hands[playerId] ?? [];
-      if (hand.length === 0) return playerId;
+  /**
+   * 手札が 0 枚になった人を調べる。
+   * 1 人だけなら勝者、2 人以上なら同時上がりとして引き分け。
+   */
+  private resolveHands(): void {
+    const emptyHands = this.state.turnOrder.filter(
+      (playerId) => (this.state.hands[playerId] ?? []).length === 0,
+    );
+    if (emptyHands.length === 0) return;
+
+    if (emptyHands.length === 1) {
+      this.state.status = "finished";
+      this.state.winnerPlayerId = emptyHands[0] ?? null;
+      this.state.drawReason = null;
+      return;
     }
-    return null;
+
+    this.state.status = "draw";
+    this.state.winnerPlayerId = null;
+    this.state.drawReason = "simultaneous";
+  }
+
+  /** 手札が減った・増えたなど、状態が前進したターン。 */
+  private markProgress() {
+    this.state.stalledTurns = 0;
+  }
+
+  /** 引けない・出さないで手番を送ったターン。 */
+  private markStalled() {
+    this.state.stalledTurns = (this.state.stalledTurns ?? 0) + 1;
+  }
+
+  private advanceTurn(steps = 1) {
+    this.endTurn(steps);
+    this.checkDeadlock();
+  }
+
+  /**
+   * 全員が 1 周ぶん「引けず・出さず」なら、誰も状態を変えられないので引き分けにする。
+   * ターン数ではなく「進捗の無いターンの連続数」で判定するため、出せるカードがある
+   * 状態では止まらない。
+   */
+  private checkDeadlock() {
+    if (this.state.status !== "playing") return;
+    const stalled = this.state.stalledTurns ?? 0;
+    if (stalled < this.state.turnOrder.length) return;
+
+    this.state.status = "draw";
+    this.state.winnerPlayerId = null;
+    this.state.drawReason = "deadlock";
   }
 
   private assertTurn(playerId: string) {
@@ -200,5 +248,7 @@ export function makeInitialState(args: {
     turnNumber: 1,
     status: "playing",
     winnerPlayerId: null,
+    drawReason: null,
+    stalledTurns: 0,
   };
 }

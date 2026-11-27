@@ -18,7 +18,7 @@ export type GameFinishPlan = {
   /** `game_finished` を記録し、ルームを finished にすべきか。 */
   shouldRecordFinish: boolean;
   roomStatus: "finished" | null;
-  payload: { status: GameStatus; winnerPlayerId: string | null } | null;
+  payload: { status: GameStatus; winnerPlayerId: string | null; drawReason: string | null } | null;
 };
 
 /**
@@ -42,6 +42,10 @@ export function planGameFinish(
   return {
     shouldRecordFinish: true,
     roomStatus: "finished",
-    payload: { status: nextStatus, winnerPlayerId: next.winnerPlayerId ?? null },
+    payload: {
+      status: nextStatus,
+      winnerPlayerId: next.winnerPlayerId ?? null,
+      drawReason: next.drawReason ?? null,
+    },
   };
 }

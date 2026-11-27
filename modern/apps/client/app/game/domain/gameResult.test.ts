@@ -65,6 +65,28 @@ describe("describeGameResult", () => {
     expect(view.detail).toBe("あなたの勝ちです。");
   });
 
+  it("explains a simultaneous finish in the draw detail", () => {
+    const state = stateFor();
+    state.status = "draw";
+    state.winnerPlayerId = null;
+    state.drawReason = "simultaneous";
+
+    const view = describeGameResult(state, "p1");
+
+    expect(view.detail).toBe("全員が同時に上がりました。");
+  });
+
+  it("explains a deadlock in the draw detail", () => {
+    const state = stateFor();
+    state.status = "draw";
+    state.winnerPlayerId = null;
+    state.drawReason = "deadlock";
+
+    const view = describeGameResult(state, "p1");
+
+    expect(view.detail).toBe("山札も捨て札も尽きて、誰もカードを出せなくなりました。");
+  });
+
   it("shows a draw without a winner and disables actions", () => {
     const state = stateFor();
     state.status = "draw";

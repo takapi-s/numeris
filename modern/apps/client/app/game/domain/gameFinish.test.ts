@@ -48,7 +48,7 @@ describe("planGameFinish", () => {
 
     expect(plan.shouldRecordFinish).toBe(true);
     expect(plan.roomStatus).toBe("finished");
-    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p2" });
+    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p2", drawReason: null });
   });
 
   it("records a draw with a null winner", () => {
@@ -61,7 +61,7 @@ describe("planGameFinish", () => {
 
     expect(plan.shouldRecordFinish).toBe(true);
     expect(plan.roomStatus).toBe("finished");
-    expect(plan.payload).toEqual({ status: "draw", winnerPlayerId: null });
+    expect(plan.payload).toEqual({ status: "draw", winnerPlayerId: null, drawReason: null });
   });
 
   it("does not record a second finish when the game was already over", () => {
@@ -91,6 +91,6 @@ describe("planGameFinish", () => {
     const plan = planGameFinish(legacyPrevious, next);
 
     expect(plan.shouldRecordFinish).toBe(true);
-    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p1" });
+    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p1", drawReason: null });
   });
 });

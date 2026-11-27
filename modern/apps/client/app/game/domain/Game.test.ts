@@ -133,19 +133,88 @@ describe("Game", () => {
     expect(() => game.playCard("p1", invalid.id)).toThrow("Cannot play this card");
   });
 
-  it("marks a draw only when both the deck and the discard pile are empty", () => {
+  it("skips the turn instead of ending the game when nothing can be drawn", () => {
     const state = stateFor();
     state.deck = [];
     state.discardPile = [];
-    const before = structuredClone(state);
+    const handsBefore = structuredClone(state.hands);
     const game = Game.from(state, []);
 
     game.draw("p1");
 
-    expect(game.getState().status).toBe("draw");
-    expect(game.getState().winnerPlayerId).toBeNull();
-    expect(game.getState().hands).toEqual(before.hands);
-    expect(game.getState().currentTurnPlayerId).toBe(before.currentTurnPlayerId);
+    const next = game.getState();
+    expect(next.status).toBe("playing"); // 引き分けにしない
+    expect(next.winnerPlayerId).toBeNull();
+    expect(next.hands).toEqual(handsBefore); // 引けていない
+    expect(next.currentTurnPlayerId).toBe("p2"); // ターンは送られる
+  });
+
+  it("keeps playing when only one player cannot draw in a three player game", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [];
+    const game = Game.from(state, []);
+
+    game.draw("p1");
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+    expect(game.getState().stalledTurns).toBe(1);
+  });
+
+  it("ends as a deadlock draw when everyone passes a full round", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [card("top", "red", 1)];
+    // 誰も場に合わせられない手札にする
+    for (const pid of ["p1", "p2", "p3"]) {
+      state.hands[pid] = [card(`${pid}-x`, "green", 9)];
+    }
+    const game = Game.from(state, []);
+
+    game.pass("p1");
+    game.pass("p2");
+    expect(game.getState().status).toBe("playing");
+
+    game.pass("p3");
+
+    const next = game.getState();
+    expect(next.status).toBe("draw");
+    expect(next.drawReason).toBe("deadlock");
+    expect(next.winnerPlayerId).toBeNull();
+  });
+
+  it("does not deadlock while a player is still making progress", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [card("top", "red", 1)];
+    const playable = card("p2-play", "red", 3);
+    state.hands.p2 = [playable, card("p2-extra", "green", 2)];
+    state.hands.p3 = [card("p3-x", "green", 9), card("p3-y", "green", 8)];
+    const game = Game.from(state, []);
+
+    game.pass("p1"); // 進捗なし 1
+    game.playCard("p2", playable.id); // 進捗あり -> リセット
+
+    const next = game.getState();
+    expect(next.status).toBe("playing");
+    expect(next.stalledTurns).toBe(0);
+  });
+
+  it("marks a simultaneous finish as a draw when two players reach zero at once", () => {
+    const state = stateFor();
+    const winningCard = card("winning", "red", 1);
+    state.hands.p1 = [winningCard];
+    state.hands.p2 = []; // すでに 0 枚
+    state.hands.p3 = [card("p3-x", "green", 9), card("p3-y", "green", 8)];
+    const game = Game.from(state, []);
+
+    game.playCard("p1", winningCard.id);
+
+    const next = game.getState();
+    expect(next.status).toBe("draw");
+    expect(next.drawReason).toBe("simultaneous");
+    expect(next.winnerPlayerId).toBeNull();
   });
 
   it("reshuffles the discard pile into the deck and keeps drawing", () => {

@@ -92,6 +92,12 @@ export function describeGameResult(
   }
 
   if (status === "draw") {
+    const drawDetail =
+      normalized.drawReason === "simultaneous"
+        ? "全員が同時に上がりました。"
+        : normalized.drawReason === "deadlock"
+          ? "山札も捨て札も尽きて、誰もカードを出せなくなりました。"
+          : "引き分けです。";
     return {
       status,
       statusLabel: STATUS_LABEL[status],
@@ -102,7 +108,7 @@ export function describeGameResult(
       winnerDisplayName: null,
       isViewerWinner: false,
       headline: "引き分け",
-      detail: "山札と捨て札が尽きました。",
+      detail: drawDetail,
     };
   }
 

@@ -12,6 +12,9 @@ export type GameCard = {
 export type TurnDirection = 1 | -1;
 export type GameStatus = "playing" | "finished" | "draw";
 
+/** 引き分けの理由。UI で文言を出し分けるために保持する。 */
+export type DrawReason = "simultaneous" | "deadlock";
+
 export type GameState = {
   version: 1;
   startedAt: string;
@@ -26,4 +29,8 @@ export type GameState = {
   turnNumber: number;
   status: GameStatus;
   winnerPlayerId: string | null;
+  /** status が "draw" のときの理由。 */
+  drawReason?: DrawReason | null;
+  /** 進捗の無いターンが連続した回数。デッドロック判定に使う。 */
+  stalledTurns?: number;
 };
