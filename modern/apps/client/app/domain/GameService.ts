@@ -17,6 +17,7 @@ import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import type { GameCard, GameState } from "../game/domain/GameState";
 import { Game, makeInitialState } from "../game/domain/Game";
 import { isGameOverState, planGameFinish } from "../game/domain/gameFinish";
+import { toIntentResponse } from "./intentErrors";
 
 function shuffle<T>(arr: T[]): T[] {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -162,15 +163,20 @@ export class GameService {
       const game = Game.from(row.state as any, abilityDefs);
       game.startTurn(); // trait on turn start (idempotent)
 
-      if (intent.type === "draw") {
-        game.draw(actorPlayerId, 1);
-        await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_drawn", payload: { actorPlayerId } });
-      } else if (intent.type === "pass") {
-        game.pass(actorPlayerId);
-        await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "turn_passed", payload: { actorPlayerId } });
-      } else {
-        game.playCard(actorPlayerId, intent.cardId);
-        await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_played", payload: { actorPlayerId, cardId: intent.cardId } });
+      try {
+        if (intent.type === "draw") {
+          game.draw(actorPlayerId, 1);
+          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_drawn", payload: { actorPlayerId } });
+        } else if (intent.type === "pass") {
+          game.pass(actorPlayerId);
+          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "turn_passed", payload: { actorPlayerId } });
+        } else {
+          game.playCard(actorPlayerId, intent.cardId);
+          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_played", payload: { actorPlayerId, cardId: intent.cardId } });
+        }
+      } catch (error) {
+        // ルール違反は 500 ではなく 400 で返し、画面に理由を出せるようにする。
+        toIntentResponse(error);
       }
 
       const nextState = game.getState();

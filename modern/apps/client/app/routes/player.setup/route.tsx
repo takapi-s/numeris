@@ -33,10 +33,14 @@ export async function action(args: Route.ActionArgs) {
   }
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const repo = new PlayerRepository(dbClient);
-  const created = await repo.createPlayer(displayName);
-  if (!created) throw new Response("Failed to create player", { status: 500 });
-  await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(created.id);
+  // プレイヤー作成とスターターデッキ作成は不可分。デッキ作成が失敗したら
+  // プレイヤーを残さない（以前は孤児プレイヤーが増えていた）。
+  const created = await new DeckRepository(dbClient).transaction(async (tx) => {
+    const player = await new PlayerRepository(tx).createPlayer(displayName);
+    if (!player) throw new Response("Failed to create player", { status: 500 });
+    await new DeckService(new DeckRepository(tx)).ensureStarterDeck(player.id);
+    return player;
+  });
 
   const session = await getSession(args.request, args.context.cloudflare.env);
   session.set("playerId", created.id);

@@ -11,6 +11,7 @@
     "sb:reset": "supabase db reset",
     "sb:apply": "supabase migration up",
     "seed-numeris-abilities": "yarn tsx seeds/seed-numeris-abilities.ts",
+    "seed-normal-deck": "node seeds/seed-normal-deck.mjs",
     "seed-master-data": "yarn tsx seeds/seed-industry-categories-and-industries.ts && yarn tsx seeds/seed-listing-types.ts && yarn tsx seeds/seed-position-levels.ts",
     "seed-sample-tenants": "echo \"seed-sample-tenants is removed (tenants/users schema deleted)\" && exit 1",
     "lint": "npx biome check .",

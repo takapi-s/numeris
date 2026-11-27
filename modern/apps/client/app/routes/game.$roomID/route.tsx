@@ -5,6 +5,7 @@ import { desc, eq } from "drizzle-orm";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import { GameService } from "../../domain/GameService";
 import { describeGameResult } from "../../game/domain/gameResult";
+import { describeGameTable } from "../../game/domain/gameTableView";
 import type { GameState } from "../../game/domain/GameState";
 import { PlayerService } from "../../domain/PlayerService";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
@@ -59,32 +60,48 @@ export async function action(args: Route.ActionArgs) {
   const intent = String(form.get("intent") ?? "");
 
   const gameService = new GameService(dbClient);
-  if (intent === "draw") {
-    await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw" });
-    return null;
-  }
-  if (intent === "pass") {
-    await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass" });
-    return null;
-  }
-  if (intent === "play") {
-    const cardId = String(form.get("cardId") ?? "");
-    if (!cardId) throw new Response("cardId required", { status: 400 });
-    await gameService.applyIntent(roomPublicId, me.playerId, { type: "play", cardId });
-    return null;
-  }
-  if (intent === "start") {
-    await gameService.startGame(roomPublicId);
-    return null;
-  }
+  try {
+    if (intent === "draw") {
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw" });
+      return null;
+    }
+    if (intent === "pass") {
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass" });
+      return null;
+    }
+    if (intent === "play") {
+      const cardId = String(form.get("cardId") ?? "");
+      if (!cardId) throw new Response("cardId required", { status: 400 });
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "play", cardId });
+      return null;
+    }
+    if (intent === "start") {
+      await gameService.startGame(roomPublicId);
+      return null;
+    }
 
-  throw new Response("Unknown intent", { status: 400 });
+    throw new Response("Unknown intent", { status: 400 });
+  } catch (error) {
+    // ルール違反は 400 で返ってくる。画面に理由を出して操作をやり直させる。
+    if (error instanceof Response && error.status === 400) {
+      return { error: await error.text() };
+    }
+    throw error;
+  }
 }
 
-export default function GameRoute({ loaderData }: Route.ComponentProps) {
+export default function GameRoute({ loaderData, actionData }: Route.ComponentProps) {
   const { room, game, events, me } = loaderData;
   const [realtimeEvents, setRealtimeEvents] = useState(events);
   const state = game?.state as any;
+  const actionError =
+    actionData && typeof actionData === "object" && "error" in actionData
+      ? String((actionData as { error: unknown }).error)
+      : null;
+  const table = useMemo(
+    () => describeGameTable(state as GameState | null | undefined, me.playerId),
+    [state, me.playerId],
+  );
   const myHand = useMemo(() => {
     const hands = state?.hands ?? {};
     return (hands[me.playerId] ?? []) as Array<any>;
@@ -160,6 +177,16 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
         </div>
       </header>
 
+      {actionError ? (
+        <div
+          className="mt-4 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4"
+          data-testid="game-error"
+          role="alert"
+        >
+          <p className="text-sm font-semibold text-rose-100">{actionError}</p>
+        </div>
+      ) : null}
+
       <section className="mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader className="flex items-start justify-between gap-3">
@@ -232,6 +259,56 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
         </Card>
 
         <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-zinc-100">Table</h2>
+              <p className="mt-1 text-sm text-zinc-300">場と手番</p>
+            </CardHeader>
+            <CardContent className="space-y-3" data-testid="game-table">
+              <div>
+                <p className="text-xs text-zinc-400">捨て札（これに色か数字を合わせる）</p>
+                {table.discardTop ? (
+                  <p className="mt-1 flex items-baseline gap-2">
+                    <span className="text-lg font-semibold text-zinc-100">
+                      {table.discardTop.color} {table.discardTop.number}
+                    </span>
+                    <span className="text-xs text-zinc-400">
+                      {table.discardTop.abilityName ?? "効果なし"}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm text-zinc-300">まだ場にカードがありません</p>
+                )}
+                <p className="mt-1 text-xs text-zinc-500">
+                  捨て札 {table.discardCount} 枚 / 山札 {table.deckCount} 枚
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-black/30 p-3 ring-1 ring-white/10">
+                <p className="text-xs text-zinc-400">手番</p>
+                <p className="mt-1 text-sm font-semibold text-zinc-100">
+                  {table.currentTurnDisplayName ?? "不明"}
+                  {table.isViewerTurn ? (
+                    <span className="ml-2 text-emerald-300">あなたの番です</span>
+                  ) : (
+                    <span className="ml-2 text-zinc-400">待ち</span>
+                  )}
+                </p>
+              </div>
+
+              {table.opponents.length ? (
+                <ul className="space-y-1">
+                  {table.opponents.map((o) => (
+                    <li key={o.playerId} className="flex items-center justify-between text-sm">
+                      <span className="truncate text-zinc-200">{o.displayName}</span>
+                      <span className="text-zinc-400">手札 {o.handCount} 枚</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <h2 className="text-sm font-semibold text-zinc-100">Actions</h2>
