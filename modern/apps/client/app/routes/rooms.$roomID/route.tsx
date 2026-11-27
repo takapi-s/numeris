@@ -192,7 +192,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
     <PageShell>
       <header className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-zinc-300">Room</p>
+          <p className="text-xs font-medium text-table-ink-muted">Room</p>
           <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
             Room #{room.code}
           </h1>
@@ -215,8 +215,8 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
         <Card className="lg:col-span-2">
           <CardHeader className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">参加メンバー</h2>
-              <p className="mt-1 text-sm text-zinc-300">最大4人</p>
+              <h2 className="text-sm font-semibold text-table-ink">参加メンバー</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">最大4人</p>
             </div>
             <div className="flex items-center gap-2">
               <Badge
@@ -248,17 +248,17 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
                   <li
                     key={p.playerId}
                     className={[
-                      "rounded-2xl bg-black/30 p-4 ring-1 ring-white/10",
-                      isMe ? "ring-sky-400/30" : "",
+                      "rounded-panel bg-table-surface p-4 border border-table-border",
+                      isMe ? "border-table-border" : "",
                     ].join(" ")}
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">
+                        <p className="truncate text-sm font-semibold text-table-ink">
                           {p.playerId}
-                          {isMe ? <span className="ml-2 text-xs text-sky-200">(You)</span> : null}
+                          {isMe ? <span className="ml-2 text-xs text-table-accent">(You)</span> : null}
                         </p>
-                        <p className="mt-1 text-xs text-zinc-400">
+                        <p className="mt-1 text-xs text-table-ink-muted">
                           {p.isOwner ? "Owner" : "Player"}
                         </p>
                       </div>
@@ -273,20 +273,20 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
 
         <Card>
           <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">使用デッキ</h2>
-            <p className="mt-1 text-sm text-zinc-300">この部屋で使うデッキ</p>
+            <h2 className="text-sm font-semibold text-table-ink">使用デッキ</h2>
+            <p className="mt-1 text-sm text-table-ink-muted">この部屋で使うデッキ</p>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="rounded-xl bg-black/30 p-4 ring-1 ring-white/10">
+            <div className="rounded-btn bg-table-surface p-4 border border-table-border">
               {room.selectedDeck ? (
                 <>
-                  <p className="text-sm font-semibold text-zinc-100">{room.selectedDeck.name}</p>
-                  <p className="mt-1 text-xs text-zinc-400">
+                  <p className="text-sm font-semibold text-table-ink">{room.selectedDeck.name}</p>
+                  <p className="mt-1 text-xs text-table-ink-muted">
                     ベース: {room.selectedDeck.baseTemplateName}
                   </p>
                 </>
               ) : (
-                <p className="text-sm text-zinc-400">デッキが未選択です。</p>
+                <p className="text-sm text-table-ink-muted">デッキが未選択です。</p>
               )}
             </div>
 
@@ -314,8 +314,8 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
 
         <Card>
           <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">操作</h2>
-            <p className="mt-1 text-sm text-zinc-300">開始はオーナーのみ</p>
+            <h2 className="text-sm font-semibold text-table-ink">操作</h2>
+            <p className="mt-1 text-sm text-table-ink-muted">開始はオーナーのみ</p>
           </CardHeader>
           <CardContent className="space-y-3">
             <Form method="post" className="contents">
@@ -342,8 +342,8 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
               </Button>
             </Form>
 
-            <div className="rounded-xl bg-white/5 p-4 ring-1 ring-white/10">
-              <p className="text-xs text-zinc-300">
+            <div className="rounded-btn bg-table-pill p-4 border border-table-border">
+              <p className="text-xs text-table-ink-muted">
                 オーナーは使用デッキを選択してからゲームを開始できます。
               </p>
             </div>

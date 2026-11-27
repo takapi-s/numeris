@@ -180,7 +180,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     <PageShell>
       <header className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-zinc-300">Game</p>
+          <p className="text-xs font-medium text-table-ink-muted">Game</p>
           <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
             Room #{room.code}
           </h1>
@@ -201,11 +201,11 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
       {actionError ? (
         <div
-          className="mt-4 rounded-xl border border-rose-400/30 bg-rose-500/10 p-4"
+          className="mt-4 rounded-btn border border-table-border bg-table-pill p-4"
           data-testid="game-error"
           role="alert"
         >
-          <p className="text-sm font-semibold text-rose-100">{actionError}</p>
+          <p className="text-sm font-semibold text-table-ink">{actionError}</p>
         </div>
       ) : null}
 
@@ -213,9 +213,9 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         <Card className="lg:col-span-2">
           <CardHeader className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">My Hand</h2>
-              <p className="mt-1 text-sm text-zinc-300">
-                {me.displayName} <span className="text-zinc-500">({me.playerId})</span>
+              <h2 className="text-sm font-semibold text-table-ink">My Hand</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">
+                {me.displayName} <span className="text-table-ink-muted">({me.playerId})</span>
               </p>
             </div>
             <Badge tone={result.tone}>{result.statusLabel}</Badge>
@@ -224,20 +224,20 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           <CardContent>
             {result.headline ? (
               <div
-                className="mb-4 rounded-xl border border-white/15 bg-black/30 p-4"
+                className="mb-4 rounded-btn border border-table-border bg-table-surface p-4"
                 data-testid="game-result"
               >
-                <p className="text-base font-semibold text-zinc-100">{result.headline}</p>
+                <p className="text-base font-semibold text-table-ink">{result.headline}</p>
                 {result.detail ? (
-                  <p className="mt-1 text-sm text-zinc-300">{result.detail}</p>
+                  <p className="mt-1 text-sm text-table-ink-muted">{result.detail}</p>
                 ) : null}
-                <p className="mt-2 text-xs text-zinc-400">ゲームは終了しました。操作は無効です。</p>
+                <p className="mt-2 text-xs text-table-ink-muted">ゲームは終了しました。操作は無効です。</p>
               </div>
             ) : null}
             {myHand.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-6 text-center">
-                <p className="text-sm font-medium text-zinc-200">手札がありません</p>
-                <p className="mt-1 text-sm text-zinc-400">
+              <div className="rounded-btn border border-dashed border-table-border bg-table-sunken p-6 text-center">
+                <p className="text-sm font-medium text-table-ink">手札がありません</p>
+                <p className="mt-1 text-sm text-table-ink-muted">
                   {result.isOver ? "ゲームは終了しています。" : "Draw でカードを引いてください。"}
                 </p>
               </div>
@@ -247,14 +247,14 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                   <Form
                     key={c.id}
                     method="post"
-                    className="rounded-2xl bg-black/30 p-4 ring-1 ring-white/10"
+                    className="rounded-panel bg-table-surface p-4 border border-table-border"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">
+                        <p className="truncate text-sm font-semibold text-table-ink">
                           {c.color} {c.number}
                         </p>
-                        <p className="mt-1 truncate text-xs text-zinc-400">
+                        <p className="mt-1 truncate text-xs text-table-ink-muted">
                           {c.abilityName ?? "-"}
                         </p>
                       </div>
@@ -285,37 +285,37 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         <div className="space-y-4">
           <Card>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-zinc-100">Table</h2>
-              <p className="mt-1 text-sm text-zinc-300">場と手番</p>
+              <h2 className="text-sm font-semibold text-table-ink">Table</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">場と手番</p>
             </CardHeader>
             <CardContent className="space-y-3" data-testid="game-table">
               <div>
-                <p className="text-xs text-zinc-400">捨て札（これに色か数字を合わせる）</p>
+                <p className="text-xs text-table-ink-muted">捨て札（これに色か数字を合わせる）</p>
                 {table.discardTop ? (
                   <p className="mt-1 flex items-baseline gap-2">
-                    <span className="text-lg font-semibold text-zinc-100">
+                    <span className="text-lg font-semibold text-table-ink">
                       {table.discardTop.color} {table.discardTop.number}
                     </span>
-                    <span className="text-xs text-zinc-400">
+                    <span className="text-xs text-table-ink-muted">
                       {table.discardTop.abilityName ?? "効果なし"}
                     </span>
                   </p>
                 ) : (
-                  <p className="mt-1 text-sm text-zinc-300">まだ場にカードがありません</p>
+                  <p className="mt-1 text-sm text-table-ink-muted">まだ場にカードがありません</p>
                 )}
-                <p className="mt-1 text-xs text-zinc-500">
+                <p className="mt-1 text-xs text-table-ink-muted">
                   捨て札 {table.discardCount} 枚 / 山札 {table.deckCount} 枚
                 </p>
               </div>
 
-              <div className="rounded-xl bg-black/30 p-3 ring-1 ring-white/10">
-                <p className="text-xs text-zinc-400">手番</p>
-                <p className="mt-1 text-sm font-semibold text-zinc-100">
+              <div className="rounded-btn bg-table-surface p-3 border border-table-border">
+                <p className="text-xs text-table-ink-muted">手番</p>
+                <p className="mt-1 text-sm font-semibold text-table-ink">
                   {table.currentTurnDisplayName ?? "不明"}
                   {table.isViewerTurn ? (
-                    <span className="ml-2 text-emerald-300">あなたの番です</span>
+                    <span className="ml-2 text-table-accent">あなたの番です</span>
                   ) : (
-                    <span className="ml-2 text-zinc-400">待ち</span>
+                    <span className="ml-2 text-table-ink-muted">待ち</span>
                   )}
                 </p>
               </div>
@@ -324,8 +324,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 <ul className="space-y-1">
                   {table.opponents.map((o) => (
                     <li key={o.playerId} className="flex items-center justify-between text-sm">
-                      <span className="truncate text-zinc-200">{o.displayName}</span>
-                      <span className="text-zinc-400">手札 {o.handCount} 枚</span>
+                      <span className="truncate text-table-ink">{o.displayName}</span>
+                      <span className="text-table-ink-muted">手札 {o.handCount} 枚</span>
                     </li>
                   ))}
                 </ul>
@@ -335,8 +335,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
           <Card>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-zinc-100">Actions</h2>
-              <p className="mt-1 text-sm text-zinc-300">ゲーム操作</p>
+              <h2 className="text-sm font-semibold text-table-ink">Actions</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">ゲーム操作</p>
             </CardHeader>
             <CardContent className="space-y-2">
               {!game ? (
@@ -365,7 +365,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 </Button>
               </Form>
               {result.isOver ? (
-                <p className="pt-1 text-xs text-zinc-400">
+                <p className="pt-1 text-xs text-table-ink-muted">
                   ゲームは終了しています。Room に戻って結果を確認してください。
                 </p>
               ) : null}
@@ -375,8 +375,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           <Card>
             <CardHeader className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="text-sm font-semibold text-zinc-100">Events</h2>
-                <p className="mt-1 text-sm text-zinc-300">Realtime（直近20件）</p>
+                <h2 className="text-sm font-semibold text-table-ink">Events</h2>
+                <p className="mt-1 text-sm text-table-ink-muted">Realtime（直近20件）</p>
               </div>
               <Badge tone="neutral">{realtimeEvents.length}</Badge>
             </CardHeader>
@@ -385,10 +385,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 {realtimeEvents.map((e, idx) => (
                   <li
                     key={`${e.createdAt}-${idx}`}
-                    className="rounded-xl bg-black/30 p-3 ring-1 ring-white/10"
+                    className="rounded-btn bg-table-surface p-3 border border-table-border"
                   >
-                    <p className="text-xs text-zinc-400">{e.createdAt}</p>
-                    <p className="mt-1 font-semibold text-zinc-100">{e.type}</p>
+                    <p className="text-xs text-table-ink-muted">{e.createdAt}</p>
+                    <p className="mt-1 font-semibold text-table-ink">{e.type}</p>
                   </li>
                 ))}
               </ul>
@@ -400,11 +400,11 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       <section className="mt-4">
         <Card>
           <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">State（暫定）</h2>
-            <p className="mt-1 text-sm text-zinc-300">デバッグ表示</p>
+            <h2 className="text-sm font-semibold text-table-ink">State（暫定）</h2>
+            <p className="mt-1 text-sm text-table-ink-muted">デバッグ表示</p>
           </CardHeader>
           <CardContent>
-            <pre className="overflow-x-auto rounded-xl bg-black/40 p-4 text-xs text-zinc-200 ring-1 ring-white/10">
+            <pre className="overflow-x-auto rounded-btn bg-table-sunken p-4 text-xs text-table-ink border border-table-border">
               {JSON.stringify(game?.state ?? {}, null, 2)}
             </pre>
           </CardContent>

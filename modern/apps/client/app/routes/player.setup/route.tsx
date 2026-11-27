@@ -58,7 +58,7 @@ export default function PlayerSetupRoute({ actionData }: Route.ComponentProps) {
     <PageShell>
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-zinc-300">Player</p>
+          <p className="text-xs font-medium text-table-ink-muted">Player</p>
           <h1 className="text-lg font-semibold tracking-tight sm:text-xl">プレイヤー設定</h1>
         </div>
       </header>
@@ -66,12 +66,12 @@ export default function PlayerSetupRoute({ actionData }: Route.ComponentProps) {
       <div className="mt-6 grid place-items-center">
         <Card className="w-full max-w-md">
           <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">表示名</h2>
-            <p className="mt-1 text-sm text-zinc-300">ルーム作成・参加に使用します。</p>
+            <h2 className="text-sm font-semibold text-table-ink">表示名</h2>
+            <p className="mt-1 text-sm text-table-ink-muted">ルーム作成・参加に使用します。</p>
           </CardHeader>
           <CardContent className="space-y-3">
             {error ? (
-              <div className="rounded-xl bg-rose-500/10 p-4 text-sm text-rose-100 ring-1 ring-rose-400/20">
+              <div className="rounded-btn bg-table-pill p-4 text-sm text-table-ink ring-1 border-table-border">
                 {error}
               </div>
             ) : null}

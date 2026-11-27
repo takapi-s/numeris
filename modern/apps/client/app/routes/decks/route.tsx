@@ -194,7 +194,7 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
     <PageShell>
       <header className="flex items-center justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-zinc-300">Deck</p>
+          <p className="text-xs font-medium text-table-ink-muted">Deck</p>
           <h1 className="text-lg font-semibold tracking-tight sm:text-xl">デッキ一覧</h1>
         </div>
         <Link to={href("/")}>
@@ -208,8 +208,8 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
         <div className="space-y-4 lg:col-span-1">
           <UiCard>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-zinc-100">テンプレート</h2>
-              <p className="mt-1 text-sm text-zinc-300">DBで管理される共通デッキ定義</p>
+              <h2 className="text-sm font-semibold text-table-ink">テンプレート</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">DBで管理される共通デッキ定義</p>
             </CardHeader>
             <UiCardContent>
               <ul className="space-y-3">
@@ -217,20 +217,20 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
                   <li key={template.id}>
                     <Link
                       to={`${href("/decks")}?template=${template.slug}`}
-                      className="block rounded-2xl bg-black/30 p-4 ring-1 ring-white/10 transition hover:bg-black/35"
+                      className="block rounded-panel bg-table-surface p-4 border border-table-border transition hover:bg-table-sunken"
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-zinc-100">{template.name}</p>
-                          <p className="mt-1 text-xs text-zinc-400">slug: {template.slug}</p>
+                          <p className="text-sm font-semibold text-table-ink">{template.name}</p>
+                          <p className="mt-1 text-xs text-table-ink-muted">slug: {template.slug}</p>
                         </div>
                         <Badge tone="neutral">v{template.version}</Badge>
                       </div>
-                      <div className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
-                        <span className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-white/10">
+                      <div className="mt-3 flex items-center gap-2 text-xs text-table-ink-muted">
+                        <span className="rounded-badge bg-table-pill px-2.5 py-1 border border-table-border">
                           カード: {template.cardCount}
                         </span>
-                        <span className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-white/10">
+                        <span className="rounded-badge bg-table-pill px-2.5 py-1 border border-table-border">
                           能力: {template.abilityCount}
                         </span>
                       </div>
@@ -243,35 +243,35 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
 
           <UiCard>
             <CardHeader>
-              <h2 className="text-sm font-semibold text-zinc-100">マイデッキ</h2>
-              <p className="mt-1 text-sm text-zinc-300">
+              <h2 className="text-sm font-semibold text-table-ink">マイデッキ</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">
                 {me ? "保存済みデッキ" : "プレイヤー設定後に利用できます"}
               </p>
             </CardHeader>
             <UiCardContent>
               {!me ? (
-                <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-4 text-sm text-zinc-400">
+                <div className="rounded-btn border border-dashed border-table-border bg-table-sunken p-4 text-sm text-table-ink-muted">
                   プレイヤー名を設定すると、自分のデッキを管理できます。
                 </div>
               ) : (
                 <ul className="space-y-3">
                   {playerDecks.map((deck) => (
-                    <li key={deck.id} className="rounded-2xl bg-black/30 p-4 ring-1 ring-white/10">
+                    <li key={deck.id} className="rounded-panel bg-table-surface p-4 border border-table-border">
                       <div className="flex items-start justify-between gap-3">
                         <Link to={`${href("/decks")}?deck=${deck.id}`} className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-zinc-100">{deck.name}</p>
-                          <p className="mt-1 text-xs text-zinc-400">
+                          <p className="text-sm font-semibold text-table-ink">{deck.name}</p>
+                          <p className="mt-1 text-xs text-table-ink-muted">
                             ベース: {deck.baseTemplateName}
                           </p>
                         </Link>
                         {deck.isActive ? <Badge tone="success">使用中</Badge> : null}
                       </div>
 
-                      <div className="mt-3 flex items-center gap-2 text-xs text-zinc-400">
-                        <span className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-white/10">
+                      <div className="mt-3 flex items-center gap-2 text-xs text-table-ink-muted">
+                        <span className="rounded-badge bg-table-pill px-2.5 py-1 border border-table-border">
                           カード: {deck.cardCount}
                         </span>
-                        <span className="rounded-full bg-white/10 px-2.5 py-1 ring-1 ring-white/10">
+                        <span className="rounded-badge bg-table-pill px-2.5 py-1 border border-table-border">
                           能力: {deck.abilityCount}
                         </span>
                       </div>
@@ -296,37 +296,37 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
         <UiCard className="lg:col-span-2">
           <CardHeader className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">
+              <h2 className="text-sm font-semibold text-table-ink">
                 {selectedDetail ? selectedDetail.name : "デッキ詳細"}
               </h2>
-              <p className="mt-1 text-sm text-zinc-300">
+              <p className="mt-1 text-sm text-table-ink-muted">
                 {selectedDetail ? selectedDetail.subtitle : "左からデッキを選ぶと詳細を表示します。"}
               </p>
             </div>
             {selectedDetail ? (
-              <div className="rounded-lg bg-black/30 px-3 py-2 text-xs text-zinc-300 ring-1 ring-white/10">
-                合計 <span className="font-semibold text-zinc-100">{selectedDetail.cards.length}</span> 枚
+              <div className="rounded-btn bg-table-surface px-3 py-2 text-xs text-table-ink-muted border border-table-border">
+                合計 <span className="font-semibold text-table-ink">{selectedDetail.cards.length}</span> 枚
               </div>
             ) : null}
           </CardHeader>
 
           <UiCardContent className="space-y-5">
             {!selectedDetail ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-6 text-center">
-                <p className="text-sm font-medium text-zinc-200">デッキを選択してください</p>
-                <p className="mt-1 text-sm text-zinc-400">
+              <div className="rounded-btn border border-dashed border-table-border bg-table-sunken p-6 text-center">
+                <p className="text-sm font-medium text-table-ink">デッキを選択してください</p>
+                <p className="mt-1 text-sm text-table-ink-muted">
                   テンプレートまたはマイデッキを選ぶと、カード構成と能力構成が見られます。
                 </p>
               </div>
             ) : (
               <>
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">カードプレビュー</h3>
+                  <h3 className="text-sm font-semibold text-table-ink">カードプレビュー</h3>
                   <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                     {selectedDetail.cards.map((card) => (
                       <li
                         key={card.id}
-                        className="group rounded-2xl bg-black/30 p-3 ring-1 ring-white/10 transition hover:bg-black/35"
+                        className="group rounded-panel bg-table-surface p-3 border border-table-border transition hover:bg-table-sunken"
                       >
                         <CardContent card={card} />
                       </li>
@@ -335,17 +335,17 @@ export default function DecksRoute({ loaderData }: Route.ComponentProps) {
                 </div>
 
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-100">能力構成</h3>
+                  <h3 className="text-sm font-semibold text-table-ink">能力構成</h3>
                   <ul className="mt-3 grid gap-2 sm:grid-cols-2">
                     {selectedDetail.abilityCounts.map((ability) => (
                       <li
                         key={ability.abilityName}
-                        className="rounded-xl bg-black/30 p-4 ring-1 ring-white/10"
+                        className="rounded-btn bg-table-surface p-4 border border-table-border"
                       >
                         <div className="flex items-center justify-between gap-3">
                           <div>
-                            <p className="text-sm font-semibold text-zinc-100">{ability.title}</p>
-                            <p className="mt-1 text-xs text-zinc-400">{ability.abilityName}</p>
+                            <p className="text-sm font-semibold text-table-ink">{ability.title}</p>
+                            <p className="mt-1 text-xs text-table-ink-muted">{ability.abilityName}</p>
                           </div>
                           <Badge tone="info">x{ability.count}</Badge>
                         </div>

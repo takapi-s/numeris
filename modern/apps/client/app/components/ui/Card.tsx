@@ -7,7 +7,7 @@ export function Card({
   return (
     <div
       {...props}
-      className={`rounded-2xl bg-white/5 ring-1 ring-white/10 backdrop-blur ${className}`}
+      className={`rounded-panel border border-table-border bg-table-panel ${className}`}
     />
   );
 }
@@ -16,13 +16,12 @@ export function CardHeader({
   className = "",
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & { className?: string }) {
-  return <div {...props} className={`px-5 pb-3 pt-5 ${className}`} />;
+  return <div {...props} className={`px-6 pb-3 pt-6 ${className}`} />;
 }
 
 export function CardContent({
   className = "",
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & { className?: string }) {
-  return <div {...props} className={`px-5 pb-5 ${className}`} />;
+  return <div {...props} className={`px-6 pb-6 ${className}`} />;
 }
-
