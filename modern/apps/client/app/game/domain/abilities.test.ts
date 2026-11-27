@@ -1,0 +1,445 @@
+import { describe, expect, it } from "vitest";
+import { findUnimplementedEffects } from "../abilities/AbilityEngine";
+import type { AbilityDefinition, AbilityEffect } from "../abilities/AbilityTypes";
+import { Game, makeInitialState } from "./Game";
+import type { GameCard, GameState } from "./GameState";
+
+const card = (id: string, color: GameCard["color"] = "green", number = 5): GameCard => ({
+  id,
+  color,
+  number,
+});
+
+/** DB の abilities テーブルと同じ形の定義を作る。 */
+const ability = (
+  name: string,
+  onPlayEffects: AbilityEffect[] | null = null,
+  extra: Partial<AbilityDefinition> = {},
+): AbilityDefinition => ({ name, title: name, onPlayEffects, ...extra });
+
+const ABILITIES: AbilityDefinition[] = [
+  ability("normal"),
+  ability("skip", [{ type: "skipNext" }]),
+  ability("reverse", [{ type: "reverseTurnOrder" }]),
+  ability("draw", [{ type: "draw", target: "next", n: 1 }]),
+  ability("drawTwoAll", [{ type: "draw", target: "allOpponents", n: 2 }]),
+  ability("opponentDraw", [{ type: "draw", target: "allOpponents", n: 1 }]),
+  ability("rainbow", null, { traitEffects: [{ type: "canPlayOverride", value: "always" }] }),
+  ability("reaper", null, { canPlayRule: { type: "never" } }),
+  ability("extraTurn", [{ type: "extraTurn" }]),
+  ability("chain", [{ type: "chainSameNumber" }]),
+  ability("refresh", [{ type: "refreshOwnHand" }]),
+  ability("rebuild", [{ type: "discardThenDraw", discardN: 2, drawN: 2 }]),
+  ability("perfect", [{ type: "perfectMatch", matchDiscardN: 2, mismatchDrawN: 1 }]),
+  ability("Uno", [{ type: "drawIfFewCards", target: "self", threshold: 1, n: 2 }]),
+  ability("lightning", [{ type: "drawIfFewCards", target: "all", threshold: 2, n: 2 }]),
+  ability("swap", [{ type: "passAllHandsToNext" }]),
+  ability("copy", [{ type: "copyPreviousOnPlay" }]),
+  ability("forceTrade", [{ type: "tradeWithNext" }]),
+  ability("discard", [{ type: "discardOwnCard" }]),
+  ability("giveCard", [{ type: "giveCardToTarget" }]),
+  ability("curse", [{ type: "transformOwnCardAbility", to: "reaper" }]),
+  ability("prism", [{ type: "transformOwnCardAbility", to: "rainbow" }]),
+];
+
+function baseState(playerCount = 3, handSize = 3): GameState {
+  const players = Array.from({ length: playerCount }, (_, i) => ({
+    playerId: `p${i + 1}`,
+    displayName: `P${i + 1}`,
+  }));
+  const deck: GameCard[] = [];
+  for (let i = 0; i < 60; i++) deck.push(card(`d${i}`, "green", 5));
+  const state = makeInitialState({ players, deck });
+  state.discardPile = [card("top", "red", 1)];
+  state.deck = [];
+  for (let i = 0; i < 40; i++) state.deck.push(card(`deck${i}`, "green", 5));
+  for (const p of players) {
+    state.hands[p.playerId] = Array.from({ length: handSize }, (_, i) =>
+      card(`${p.playerId}-h${i}`, "green", 5),
+    );
+  }
+  return state;
+}
+
+/** p1 の手札の先頭に「出せるカード」を差し込む。 */
+function givePlayable(state: GameState, abilityName: string | null, id = "played"): GameCard {
+  const played: GameCard = { ...card(id, "red", 1), abilityName };
+  state.hands.p1 = [played, ...(state.hands.p1 ?? [])];
+  return played;
+}
+
+const handSize = (state: GameState, pid: string) => state.hands[pid]?.length ?? 0;
+
+describe("アビリティ: ターン進行", () => {
+  it("skip は 3 人で次の人を 1 人飛ばす", () => {
+    const state = baseState(3);
+    givePlayable(state, "skip");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().currentTurnPlayerId).toBe("p3");
+  });
+
+  it("skip は 2 人では自分に戻る（相手を飛ばすため）", () => {
+    const state = baseState(2);
+    givePlayable(state, "skip");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().currentTurnPlayerId).toBe("p1");
+  });
+
+  it("skip は 4 人で 3 人目に移る", () => {
+    const state = baseState(4);
+    givePlayable(state, "skip");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().currentTurnPlayerId).toBe("p3");
+  });
+
+  it("extraTurn は手番を進めない", () => {
+    const state = baseState(3);
+    givePlayable(state, "extraTurn");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().currentTurnPlayerId).toBe("p1");
+    expect(game.getState().turnNumber).toBe(1);
+  });
+
+  it("reverse は向きを反転して逆隣へ移す", () => {
+    const state = baseState(3);
+    givePlayable(state, "reverse");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().direction).toBe(-1);
+    expect(game.getState().currentTurnPlayerId).toBe("p3");
+  });
+
+  it("normal は手番だけ進める", () => {
+    const state = baseState(3);
+    givePlayable(state, "normal");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+  });
+});
+
+describe("アビリティ: ドロー", () => {
+  it("draw は次の人が 1 枚引く", () => {
+    const state = baseState(3);
+    givePlayable(state, "draw");
+    const game = Game.from(state, ABILITIES);
+    const before = handSize(state, "p2");
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p2")).toBe(before + 1);
+  });
+
+  it("drawTwoAll は自分以外の全員が 2 枚引く", () => {
+    const state = baseState(4);
+    givePlayable(state, "drawTwoAll");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(handSize(next, "p2")).toBe(5);
+    expect(handSize(next, "p3")).toBe(5);
+    expect(handSize(next, "p4")).toBe(5);
+    expect(handSize(next, "p1")).toBe(3);
+  });
+
+  it("opponentDraw は自分以外の全員が 1 枚引く", () => {
+    const state = baseState(3);
+    givePlayable(state, "opponentDraw");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(handSize(next, "p2")).toBe(4);
+    expect(handSize(next, "p3")).toBe(4);
+  });
+
+  it("Uno は出した後に手札が 1 枚以下なら 2 枚引く", () => {
+    const state = baseState(3, 1);
+    const played = givePlayable(state, "Uno");
+    // 出したら 0 枚になる状態にする
+    state.hands.p1 = [played];
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p1")).toBe(2);
+  });
+
+  it("Uno は手札が 2 枚以上残るなら何もしない", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "Uno");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p1")).toBe(3);
+  });
+
+  it("lightning は手札 2 枚以下のプレイヤーが 2 枚引く", () => {
+    const state = baseState(4, 3);
+    state.hands.p2 = [card("p2-a"), card("p2-b")];
+    state.hands.p3 = [card("p3-a"), card("p3-b"), card("p3-c"), card("p3-d"), card("p3-e")];
+    state.hands.p4 = [card("p4-a")];
+    givePlayable(state, "lightning");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(handSize(next, "p1")).toBe(3); // 出した後の 3 枚は対象外
+    expect(handSize(next, "p2")).toBe(4); // 2 枚 -> +2
+    expect(handSize(next, "p3")).toBe(5); // 5 枚は対象外
+    expect(handSize(next, "p4")).toBe(3); // 1 枚 -> +2
+  });
+});
+
+describe("アビリティ: 手札操作", () => {
+  it("chain は同じ数字のカードをすべて捨てる", () => {
+    const state = baseState(3);
+    state.hands.p1 = [
+      { ...card("played", "red", 1), abilityName: "chain" },
+      card("same-1", "green", 1),
+      card("same-2", "blue", 1),
+      card("other", "green", 5),
+    ];
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(game.getState().hands.p1?.map((c) => c.id)).toEqual(["other"]);
+  });
+
+  it("refresh は手札を捨てて同じ枚数だけ引く", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "refresh");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p1")).toBe(3);
+  });
+
+  it("rebuild は 2 枚捨てて 2 枚引く", () => {
+    const state = baseState(3, 4);
+    givePlayable(state, "rebuild");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p1")).toBe(4);
+  });
+
+  it("perfect は色も数字も一致していれば 2 枚捨てる", () => {
+    const state = baseState(3, 3);
+    state.discardPile = [card("prev", "red", 1)];
+    givePlayable(state, "perfect");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    // 出した後 3 枚 -> 2 枚捨てて 1 枚残る
+    expect(handSize(game.getState(), "p1")).toBe(1);
+  });
+
+  it("perfect は一致しなければ 1 枚引く", () => {
+    const state = baseState(3, 3);
+    state.discardPile = [card("prev", "red", 9)];
+    givePlayable(state, "perfect");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p1")).toBe(4);
+  });
+
+  it("swap は全員の手札を次の人へ渡す", () => {
+    const state = baseState(3, 2);
+    state.hands.p1 = [card("p1-a"), card("p1-b")];
+    state.hands.p2 = [card("p2-a"), card("p2-b")];
+    state.hands.p3 = [card("p3-a"), card("p3-b")];
+    state.hands.p1 = [{ ...card("played", "red", 1), abilityName: "swap" }, ...state.hands.p1];
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(next.hands.p2?.map((c) => c.id)).toEqual(["p1-a", "p1-b"]);
+    expect(next.hands.p3?.map((c) => c.id)).toEqual(["p2-a", "p2-b"]);
+    expect(next.hands.p1?.map((c) => c.id)).toEqual(["p3-a", "p3-b"]);
+  });
+
+  it("forceTrade は次の人と手札を交換する", () => {
+    const state = baseState(3, 2);
+    state.hands.p1 = [{ ...card("played", "red", 1), abilityName: "forceTrade" }, card("p1-a")];
+    state.hands.p2 = [card("p2-a"), card("p2-b")];
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played");
+
+    const next = game.getState();
+    expect(next.hands.p1?.map((c) => c.id)).toEqual(["p2-a", "p2-b"]);
+    expect(next.hands.p2?.map((c) => c.id)).toEqual(["p1-a"]);
+  });
+});
+
+describe("アビリティ: 直前のカード", () => {
+  it("copy は直前に出たカードの効果を繰り返す", () => {
+    const state = baseState(3);
+    state.discardPile = [{ ...card("prev", "red", 1), abilityName: "draw" }];
+    givePlayable(state, "copy");
+    const game = Game.from(state, ABILITIES);
+    const before = handSize(state, "p2");
+
+    game.playCard("p1", "played");
+
+    expect(handSize(game.getState(), "p2")).toBe(before + 1);
+  });
+
+  it("copy は対象指定が必要な効果を複製しない", () => {
+    const state = baseState(3);
+    state.discardPile = [{ ...card("prev", "red", 1), abilityName: "discard" }];
+    givePlayable(state, "copy");
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).not.toThrow();
+  });
+});
+
+describe("アビリティ: 対象を選ぶ", () => {
+  it("discard は指定したカードを手札から捨てる", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "discard");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played", { targetCardId: "p1-h1" });
+
+    expect(game.getState().hands.p1?.map((c) => c.id)).not.toContain("p1-h1");
+  });
+
+  it("discard は対象が無いとエラーになる", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "discard");
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).toThrow("捨てるカードを選んでください。");
+  });
+
+  it("giveCard は指定したカードを相手に渡す", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "giveCard");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played", { targetCardId: "p1-h1", targetPlayerId: "p2" });
+
+    const next = game.getState();
+    expect(next.hands.p2?.map((c) => c.id)).toContain("p1-h1");
+    expect(next.hands.p1?.map((c) => c.id)).not.toContain("p1-h1");
+  });
+
+  it("giveCard は対象が無いとエラーになる", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "giveCard");
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).toThrow("渡す相手とカードを選んでください。");
+  });
+
+  it("curse は指定したカードを死神に変える", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "curse");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played", { targetCardId: "p1-h1" });
+
+    const target = game.getState().hands.p1?.find((c) => c.id === "p1-h1");
+    expect(target?.abilityName).toBe("reaper");
+  });
+
+  it("prism は指定したカードを虹に変える", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "prism");
+    const game = Game.from(state, ABILITIES);
+
+    game.playCard("p1", "played", { targetCardId: "p1-h1" });
+
+    const target = game.getState().hands.p1?.find((c) => c.id === "p1-h1");
+    expect(target?.abilityName).toBe("rainbow");
+  });
+
+  it("transform 系は対象が無いとエラーになる", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "prism");
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).toThrow("変えるカードを選んでください。");
+  });
+});
+
+describe("出せる条件", () => {
+  it("rainbow は色も数字も違っても出せる", () => {
+    const state = baseState(3);
+    const played: GameCard = { ...card("played", "blue", 9), abilityName: "rainbow" };
+    state.hands.p1 = [played];
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).not.toThrow();
+  });
+
+  it("reaper は canPlayRule: never なので出せない", () => {
+    const state = baseState(3);
+    const played: GameCard = { ...card("played", "red", 1), abilityName: "reaper" };
+    state.hands.p1 = [played];
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).toThrow("Cannot play this card");
+  });
+
+  it("場に合わないカードは出せない", () => {
+    const state = baseState(3);
+    const played: GameCard = { ...card("played", "blue", 9), abilityName: "normal" };
+    state.hands.p1 = [played];
+    const game = Game.from(state, ABILITIES);
+
+    expect(() => game.playCard("p1", "played")).toThrow("Cannot play this card");
+  });
+});
+
+describe("効果定義の検証", () => {
+  it("22 種すべての効果タイプが実装済みである", () => {
+    expect(ABILITIES).toHaveLength(22);
+    expect(findUnimplementedEffects(ABILITIES)).toEqual([]);
+  });
+
+  it("未知の効果タイプは検出される", () => {
+    const unknown = ability("bogus", [{ type: "bogusEffect" } as unknown as AbilityEffect]);
+    expect(findUnimplementedEffects([unknown])).toEqual(["bogusEffect"]);
+  });
+
+  it("onTurnStart の中の未知の効果も検出される", () => {
+    const unknown = ability("trait-bogus", null, {
+      traitEffects: [
+        { type: "onTurnStart", effect: { type: "bogusTraitEffect" } as unknown as AbilityEffect },
+      ],
+    });
+    expect(findUnimplementedEffects([unknown])).toEqual(["bogusTraitEffect"]);
+  });
+});

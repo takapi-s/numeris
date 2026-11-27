@@ -77,7 +77,11 @@ export class Game {
     this.endTurn();
   }
 
-  playCard(actorPlayerId: string, cardId: string): void {
+  playCard(
+    actorPlayerId: string,
+    cardId: string,
+    options?: { targetCardId?: string; targetPlayerId?: string },
+  ): void {
     if (this.state.status !== "playing") return;
     this.assertTurn(actorPlayerId);
     const hand = this.state.hands[actorPlayerId] ?? [];
@@ -90,13 +94,31 @@ export class Game {
 
     const baseCanPlay = !top || top.color === card.color || top.number === card.number;
     const ability = card.abilityName ? (this.abilitiesByName.get(card.abilityName) ?? null) : null;
-    const canPlay = canPlayWithTraits(baseCanPlay, ability?.traitEffects);
+
+    // canPlayRule は trait より優先する。"never" は虹でも覆せない。
+    const rule = ability?.canPlayRule ?? null;
+    if (rule?.type === "never") throw new Error("Cannot play this card");
+    const ruleBase = rule?.type === "always" ? true : baseCanPlay;
+    const canPlay = canPlayWithTraits(ruleBase, ability?.traitEffects);
     if (!canPlay) throw new Error("Cannot play this card");
 
     hand.splice(idx, 1);
     this.state.discardPile.unshift(card);
 
-    if (ability) applyOnPlay(this.state, ability, { actorPlayerId });
+    const control = ability
+      ? applyOnPlay(this.state, ability, {
+          actorPlayerId,
+          playedCard: {
+            id: card.id,
+            color: card.color,
+            number: card.number,
+            abilityName: card.abilityName ?? null,
+          },
+          targetCardId: options?.targetCardId,
+          targetPlayerId: options?.targetPlayerId,
+          abilitiesByName: this.abilitiesByName,
+        })
+      : { skipNext: false, extraTurn: false };
 
     // legacy と同じく、プレイした本人だけでなく turnOrder 全員の手札を走査する。
     const winner = this.findWinner();
@@ -106,7 +128,10 @@ export class Game {
       return;
     }
 
-    this.endTurn();
+    // 「もう一度」は手番を進めない。
+    if (control.extraTurn) return;
+
+    this.endTurn(control.skipNext ? 2 : 1);
   }
 
   /** legacy/src/hooks/useGameLogic.ts:456-472 と同じく、捨て札を丸ごと山札へ戻す。 */
@@ -130,10 +155,10 @@ export class Game {
     if (this.state.currentTurnPlayerId !== playerId) throw new Error("Not your turn");
   }
 
-  private endTurn() {
+  private endTurn(steps = 1) {
     const idx = this.state.turnOrder.indexOf(this.state.currentTurnPlayerId);
-    const nextIdx =
-      (idx + this.state.direction + this.state.turnOrder.length) % this.state.turnOrder.length;
+    const length = this.state.turnOrder.length;
+    const nextIdx = (((idx + this.state.direction * steps) % length) + length) % length;
     const nextPlayerId = this.state.turnOrder[nextIdx];
     if (!nextPlayerId) throw new Error("Turn order is empty");
     this.state.currentTurnPlayerId = nextPlayerId;

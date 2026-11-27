@@ -10,7 +10,7 @@ import {
   roomPlayers,
   rooms,
 } from "@packages/db/schemas";
-import { eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { Route } from "../routes/game.$roomID/+types/route";
 import { AbilityRepository } from "./repositories/AbilityRepository";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
@@ -60,7 +60,9 @@ export class GameService {
         .select({ playerId: roomPlayers.playerId, displayName: players.displayName })
         .from(roomPlayers)
         .innerJoin(players, eq(players.id, roomPlayers.playerId))
-        .where(eq(roomPlayers.roomId, room.id));
+        .where(eq(roomPlayers.roomId, room.id))
+        // 手番順を参加順に固定する。並び順の指定が無いと5人対戦で順序が不定になる。
+        .orderBy(asc(roomPlayers.joinedAt));
 
       if (roomPlayerRows.length < 2) throw new Response("Need at least 2 players", { status: 400 });
 
@@ -135,7 +137,14 @@ export class GameService {
     return { room, game: gameRows[0] ?? null };
   }
 
-  async applyIntent(roomPublicId: string, actorPlayerId: string, intent: { type: "play"; cardId: string } | { type: "draw" } | { type: "pass" }) {
+  async applyIntent(
+    roomPublicId: string,
+    actorPlayerId: string,
+    intent:
+      | { type: "play"; cardId: string; targetCardId?: string; targetPlayerId?: string }
+      | { type: "draw" }
+      | { type: "pass" },
+  ) {
     return this.dbClient.transaction(async (tx) => {
       const roomRows = await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.publicId, roomPublicId)).limit(1);
       const room = roomRows[0];
@@ -171,8 +180,11 @@ export class GameService {
           game.pass(actorPlayerId);
           await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "turn_passed", payload: { actorPlayerId } });
         } else {
-          game.playCard(actorPlayerId, intent.cardId);
-          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_played", payload: { actorPlayerId, cardId: intent.cardId } });
+          game.playCard(actorPlayerId, intent.cardId, {
+            targetCardId: intent.targetCardId,
+            targetPlayerId: intent.targetPlayerId,
+          });
+          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_played", payload: { actorPlayerId, cardId: intent.cardId, targetCardId: intent.targetCardId, targetPlayerId: intent.targetPlayerId } });
         }
       } catch (error) {
         // ルール違反は 500 ではなく 400 で返し、画面に理由を出せるようにする。

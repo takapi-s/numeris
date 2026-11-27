@@ -18,6 +18,13 @@ import { PageShell } from "../../components/ui/PageShell";
 
 export const meta: Route.MetaFunction = () => [{ title: "Game" }];
 
+/** フォーム未送信の項目を undefined として扱う（空文字を対象IDにしない）。 */
+function optionalFormValue(value: FormDataEntryValue | null): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 type LoaderData = {
   room: { id: number; publicId: string };
   game: { id: number; state: any } | null;
@@ -72,7 +79,12 @@ export async function action(args: Route.ActionArgs) {
     if (intent === "play") {
       const cardId = String(form.get("cardId") ?? "");
       if (!cardId) throw new Response("cardId required", { status: 400 });
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "play", cardId });
+      await gameService.applyIntent(roomPublicId, me.playerId, {
+        type: "play",
+        cardId,
+        targetCardId: optionalFormValue(form.get("targetCardId")),
+        targetPlayerId: optionalFormValue(form.get("targetPlayerId")),
+      });
       return null;
     }
     if (intent === "start") {
