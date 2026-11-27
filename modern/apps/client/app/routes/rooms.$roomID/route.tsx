@@ -1,19 +1,19 @@
+import { db } from "@packages/db/client.server";
 import { useEffect, useMemo, useState } from "react";
 import { Form, Link, href, redirect } from "react-router";
-import { db } from "@packages/db/client.server";
-import { supabaseBrowser } from "../../lib/supabase.client";
-import type { Route } from "./+types/route";
-import { DeckService } from "../../domain/DeckService";
-import { GameService } from "../../domain/GameService";
-import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
-import { PlayerService } from "../../domain/PlayerService";
-import { DeckRepository } from "../../domain/repositories/DeckRepository";
-import { RoomRepository } from "../../domain/repositories/RoomRepository";
-import { RoomService } from "../../domain/RoomService";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import { PageShell } from "../../components/ui/PageShell";
+import { DeckService } from "../../domain/DeckService";
+import { GameService } from "../../domain/GameService";
+import { PlayerService } from "../../domain/PlayerService";
+import { RoomService } from "../../domain/RoomService";
+import { DeckRepository } from "../../domain/repositories/DeckRepository";
+import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
+import { RoomRepository } from "../../domain/repositories/RoomRepository";
+import { supabaseBrowser } from "../../lib/supabase.client";
+import type { Route } from "./+types/route";
 
 export const meta: Route.MetaFunction = () => [{ title: "Room" }];
 
@@ -21,6 +21,7 @@ type LoaderData = {
   room: {
     id: number;
     publicId: string;
+    code: string;
     status: "waiting" | "in_game" | "finished";
     selectedDeck: { id: string; name: string; baseTemplateName: string } | null;
   };
@@ -35,13 +36,16 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
 
-  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.requirePlayer(args.request);
   const deckRepo = new DeckRepository(dbClient);
   const deckService = new DeckService(deckRepo);
   const roomRepo = new RoomRepository(dbClient);
 
-  const room = await roomRepo.getRoomByPublicId(roomPublicId);
+  const room = await roomRepo.getRoomByIdentifier(roomPublicId);
   if (!room) throw new Response("Room not found", { status: 404 });
 
   const roomService = new RoomService(roomRepo);
@@ -66,6 +70,7 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
     room: {
       id: room.id,
       publicId: String(room.publicId),
+      code: String(room.code ?? room.publicId),
       status: room.status,
       selectedDeck: selectedDeck
         ? {
@@ -91,7 +96,10 @@ export async function action(args: Route.ActionArgs) {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.requirePlayer(args.request);
   const roomService = new RoomService(new RoomRepository(dbClient));
   const deckService = new DeckService(new DeckRepository(dbClient));
@@ -104,7 +112,7 @@ export async function action(args: Route.ActionArgs) {
   }
 
   const roomRepo = new RoomRepository(dbClient);
-  const room = await roomRepo.getRoomByPublicId(roomPublicId);
+  const room = await roomRepo.getRoomByIdentifier(roomPublicId);
   if (!room) throw new Response("Room not found", { status: 404 });
   const isOwner = await roomRepo.isRoomOwner(room.id, me.playerId);
   if (!isOwner) throw new Response("Forbidden", { status: 403 });
@@ -186,7 +194,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
         <div className="min-w-0">
           <p className="text-xs font-medium text-zinc-300">Room</p>
           <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
-            Room #{room.publicId}
+            Room #{room.code}
           </h1>
         </div>
         <div className="flex items-center gap-2">
@@ -195,7 +203,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
               Home
             </Button>
           </Link>
-          <Link to={href("/game/:roomID", { roomID: room.publicId })}>
+          <Link to={href("/game/:roomID", { roomID: room.code })}>
             <Button variant="ghost" size="sm" type="button">
               Game
             </Button>
@@ -211,10 +219,24 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
               <p className="mt-1 text-sm text-zinc-300">最大4人</p>
             </div>
             <div className="flex items-center gap-2">
-              <Badge tone={room.status === "waiting" ? "success" : room.status === "in_game" ? "info" : "neutral"}>
-                {room.status === "waiting" ? "募集中" : room.status === "in_game" ? "対戦中" : "終了"}
+              <Badge
+                tone={
+                  room.status === "waiting"
+                    ? "success"
+                    : room.status === "in_game"
+                      ? "info"
+                      : "neutral"
+                }
+              >
+                {room.status === "waiting"
+                  ? "募集中"
+                  : room.status === "in_game"
+                    ? "対戦中"
+                    : "終了"}
               </Badge>
-              <Badge tone={displayPlayers.length >= 4 ? "danger" : "neutral"}>{displayPlayers.length}/4</Badge>
+              <Badge tone={displayPlayers.length >= 4 ? "danger" : "neutral"}>
+                {displayPlayers.length}/4
+              </Badge>
             </div>
           </CardHeader>
 
@@ -331,4 +353,3 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
     </PageShell>
   );
 }
-

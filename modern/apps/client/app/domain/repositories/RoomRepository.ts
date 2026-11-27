@@ -1,6 +1,11 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
-import type { DrizzleDB } from "../types";
 import { roomPlayers, rooms } from "@packages/db/schemas";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { generateRoomCode } from "../roomCode";
+import { roomIdentifierCondition } from "../roomLookup";
+import type { DrizzleDB } from "../types";
+
+/** コード衝突時の最大試行回数。31^6 通りあるので実質 1 回で決まる。 */
+const MAX_CODE_ATTEMPTS = 5;
 
 export class RoomRepository {
   constructor(private readonly db: DrizzleDB) {}
@@ -14,6 +19,7 @@ export class RoomRepository {
       .select({
         id: rooms.id,
         publicId: rooms.publicId,
+        code: rooms.code,
         status: rooms.status,
         createdAt: rooms.createdAt,
         selectedDeckId: rooms.selectedDeckId,
@@ -23,27 +29,48 @@ export class RoomRepository {
       .limit(limit);
   }
 
-  async getRoomByPublicId(publicId: string) {
+  /** 6 桁コードでも既存の UUID でも引ける。 */
+  async getRoomByIdentifier(identifier: string) {
     const rows = await this.db
       .select({
         id: rooms.id,
         publicId: rooms.publicId,
+        code: rooms.code,
         status: rooms.status,
         ownerPlayerId: rooms.ownerPlayerId,
         selectedDeckId: rooms.selectedDeckId,
       })
       .from(rooms)
-      .where(eq(rooms.publicId, publicId))
+      .where(roomIdentifierCondition(identifier))
       .limit(1);
     return rows[0] ?? null;
   }
 
+  /**
+   * 6 桁コードを採番して部屋を作る。
+   * コードは一意制約に当たったら生成し直す（最大 MAX_CODE_ATTEMPTS 回）。
+   */
   async createRoom(ownerPlayerId: string, selectedDeckId: string) {
-    const created = await this.db
-      .insert(rooms)
-      .values({ ownerPlayerId, status: "waiting", selectedDeckId })
-      .returning({ id: rooms.id, publicId: rooms.publicId, selectedDeckId: rooms.selectedDeckId });
-    return created[0] ?? null;
+    for (let attempt = 1; attempt <= MAX_CODE_ATTEMPTS; attempt += 1) {
+      const code = generateRoomCode();
+      try {
+        const created = await this.db
+          .insert(rooms)
+          .values({ ownerPlayerId, status: "waiting", selectedDeckId, code })
+          .returning({
+            id: rooms.id,
+            publicId: rooms.publicId,
+            code: rooms.code,
+            selectedDeckId: rooms.selectedDeckId,
+          });
+        return created[0] ?? null;
+      } catch (error) {
+        const isDuplicateCode = (error as { code?: string } | null)?.code === "23505";
+        if (isDuplicateCode && attempt < MAX_CODE_ATTEMPTS) continue;
+        throw error;
+      }
+    }
+    throw new Response("Failed to allocate a room code", { status: 503 });
   }
 
   async setStatus(roomId: number, status: "waiting" | "in_game" | "finished") {
@@ -60,7 +87,11 @@ export class RoomRepository {
 
   async listRoomPlayers(roomId: number) {
     return this.db
-      .select({ playerId: roomPlayers.playerId, isOwner: roomPlayers.isOwner, joinedAt: roomPlayers.joinedAt })
+      .select({
+        playerId: roomPlayers.playerId,
+        isOwner: roomPlayers.isOwner,
+        joinedAt: roomPlayers.joinedAt,
+      })
       .from(roomPlayers)
       .where(eq(roomPlayers.roomId, roomId))
       .orderBy(asc(roomPlayers.joinedAt));
@@ -78,14 +109,13 @@ export class RoomRepository {
   }
 
   async joinRoom(roomId: number, playerId: string, isOwner: boolean) {
-    await this.db
-      .insert(roomPlayers)
-      .values({ roomId, playerId, isOwner })
-      .onConflictDoNothing();
+    await this.db.insert(roomPlayers).values({ roomId, playerId, isOwner }).onConflictDoNothing();
   }
 
   async leaveRoom(roomId: number, playerId: string) {
-    await this.db.delete(roomPlayers).where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)));
+    await this.db
+      .delete(roomPlayers)
+      .where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)));
   }
 
   async isRoomOwner(roomId: number, playerId: string) {
@@ -106,4 +136,3 @@ export class RoomRepository {
     return rows.length > 0;
   }
 }
-

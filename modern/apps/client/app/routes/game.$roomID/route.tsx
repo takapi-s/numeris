@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Form, Link, href, data } from "react-router";
-import { gameEvents, rooms } from "@packages/db/schemas";
-import { desc, eq } from "drizzle-orm";
-import { supabaseBrowser } from "../../lib/supabase.client";
-import { GameService } from "../../domain/GameService";
-import { describeGameResult } from "../../game/domain/gameResult";
-import { describeGameTable } from "../../game/domain/gameTableView";
-import type { GameState } from "../../game/domain/GameState";
-import { PlayerService } from "../../domain/PlayerService";
-import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import { db } from "@packages/db/client.server";
-import type { Route } from "./+types/route";
+import { gameEvents } from "@packages/db/schemas";
+import { desc, eq } from "drizzle-orm";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Form, Link, data, href } from "react-router";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import { PageShell } from "../../components/ui/PageShell";
+import { GameService } from "../../domain/GameService";
+import { PlayerService } from "../../domain/PlayerService";
+import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
+import type { GameState } from "../../game/domain/GameState";
+import { describeGameResult } from "../../game/domain/gameResult";
+import { describeGameTable } from "../../game/domain/gameTableView";
+import { supabaseBrowser } from "../../lib/supabase.client";
+import type { Route } from "./+types/route";
 
 export const meta: Route.MetaFunction = () => [{ title: "Game" }];
 
@@ -26,7 +26,7 @@ function optionalFormValue(value: FormDataEntryValue | null): string | undefined
 }
 
 type LoaderData = {
-  room: { id: number; publicId: string };
+  room: { id: number; publicId: string; code: string };
   game: { id: number; state: any } | null;
   events: Array<{ type: string; createdAt: string }>;
   me: { playerId: string; displayName: string };
@@ -37,7 +37,10 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const me = await new PlayerService(new PlayerRepository(dbClient as any), args.context.cloudflare.env).requirePlayer(args.request);
+  const me = await new PlayerService(
+    new PlayerRepository(dbClient as any),
+    args.context.cloudflare.env,
+  ).requirePlayer(args.request);
 
   const gameService = new GameService(dbClient);
   const { room, game } = await gameService.getGameByRoomPublicId(roomPublicId);
@@ -50,7 +53,11 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
     .limit(20);
 
   return {
-    room: { id: room.id, publicId: String(room.publicId) },
+    room: {
+      id: room.id,
+      publicId: String(room.publicId),
+      code: String(room.code ?? room.publicId),
+    },
     game: game ? { id: game.id, state: game.state as any } : null,
     events: eventRows.map((e) => ({ type: e.type, createdAt: e.createdAt.toISOString() })),
     me,
@@ -62,7 +69,10 @@ export async function action(args: Route.ActionArgs) {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const me = await new PlayerService(new PlayerRepository(dbClient as any), args.context.cloudflare.env).requirePlayer(args.request);
+  const me = await new PlayerService(
+    new PlayerRepository(dbClient as any),
+    args.context.cloudflare.env,
+  ).requirePlayer(args.request);
   const form = await args.request.formData();
   const intent = String(form.get("intent") ?? "");
 
@@ -172,11 +182,11 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         <div className="min-w-0">
           <p className="text-xs font-medium text-zinc-300">Game</p>
           <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
-            Room #{room.publicId}
+            Room #{room.code}
           </h1>
         </div>
         <div className="flex items-center gap-2">
-          <Link to={href("/rooms/:roomID", { roomID: room.publicId })}>
+          <Link to={href("/rooms/:roomID", { roomID: room.code })}>
             <Button variant="secondary" size="sm" type="button">
               Room
             </Button>
@@ -218,10 +228,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 data-testid="game-result"
               >
                 <p className="text-base font-semibold text-zinc-100">{result.headline}</p>
-                {result.detail ? <p className="mt-1 text-sm text-zinc-300">{result.detail}</p> : null}
-                <p className="mt-2 text-xs text-zinc-400">
-                  ゲームは終了しました。操作は無効です。
-                </p>
+                {result.detail ? (
+                  <p className="mt-1 text-sm text-zinc-300">{result.detail}</p>
+                ) : null}
+                <p className="mt-2 text-xs text-zinc-400">ゲームは終了しました。操作は無効です。</p>
               </div>
             ) : null}
             {myHand.length === 0 ? (
@@ -244,7 +254,9 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                         <p className="truncate text-sm font-semibold text-zinc-100">
                           {c.color} {c.number}
                         </p>
-                        <p className="mt-1 truncate text-xs text-zinc-400">{c.abilityName ?? "-"}</p>
+                        <p className="mt-1 truncate text-xs text-zinc-400">
+                          {c.abilityName ?? "-"}
+                        </p>
                       </div>
                       <Badge tone="neutral" className="shrink-0">
                         #{String(c.id).slice(0, 4)}
@@ -337,7 +349,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               ) : null}
               <Form method="post" className="contents">
                 <input type="hidden" name="intent" value="draw" />
-                <Button variant="secondary" className="w-full" type="submit" disabled={!result.canAct}>
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  type="submit"
+                  disabled={!result.canAct}
+                >
                   Draw
                 </Button>
               </Form>
@@ -396,4 +413,3 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     </PageShell>
   );
 }
-

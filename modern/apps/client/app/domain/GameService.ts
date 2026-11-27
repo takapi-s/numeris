@@ -3,21 +3,22 @@ import {
   cardTemplates,
   gameEvents,
   games,
-  players,
   playerDeckAbilities,
   playerDeckCards,
   playerDecks,
+  players,
   roomPlayers,
   rooms,
 } from "@packages/db/schemas";
 import { asc, eq } from "drizzle-orm";
-import type { Route } from "../routes/game.$roomID/+types/route";
-import { AbilityRepository } from "./repositories/AbilityRepository";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
-import type { GameCard, GameState } from "../game/domain/GameState";
 import { Game, makeInitialState } from "../game/domain/Game";
+import type { GameCard, GameState } from "../game/domain/GameState";
 import { isGameOverState, planGameFinish } from "../game/domain/gameFinish";
+import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
+import { AbilityRepository } from "./repositories/AbilityRepository";
+import { roomIdentifierCondition } from "./roomLookup";
 
 function shuffle<T>(arr: T[]): T[] {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -50,7 +51,7 @@ export class GameService {
       const roomRows = await tx
         .select({ id: rooms.id, selectedDeckId: rooms.selectedDeckId })
         .from(rooms)
-        .where(eq(rooms.publicId, roomPublicId))
+        .where(roomIdentifierCondition(roomPublicId))
         .limit(1);
       const room = roomRows[0];
       if (!room) throw new Response("Room not found", { status: 404 });
@@ -99,7 +100,12 @@ export class GameService {
       const deck: GameCard[] = [];
       for (const row of deckCardRows) {
         for (let i = 0; i < row.count; i++) {
-          deck.push({ id: `c_${seq++}`, color: row.color as any, number: row.number, abilityName: null });
+          deck.push({
+            id: `c_${seq++}`,
+            color: row.color as any,
+            number: row.number,
+            abilityName: null,
+          });
         }
       }
 
@@ -117,23 +123,32 @@ export class GameService {
       assignAbilities(deck, abilityPool);
       const state = makeInitialState({ players: roomPlayerRows, deck });
       await tx.update(rooms).set({ status: "in_game" }).where(eq(rooms.id, room.id));
-      const game = await tx.insert(games).values({ roomId: room.id, state }).returning({ id: games.id });
+      const game = await tx
+        .insert(games)
+        .values({ roomId: room.id, state })
+        .returning({ id: games.id });
 
-      await tx.insert(gameEvents).values({ roomId: room.id, gameId: game[0]!.id, type: "game_started", payload: {} });
+      await tx
+        .insert(gameEvents)
+        .values({ roomId: room.id, gameId: game[0]!.id, type: "game_started", payload: {} });
       return state;
     });
   }
 
   async getGameByRoomPublicId(roomPublicId: string) {
     const roomRows = await this.dbClient
-      .select({ id: rooms.id, publicId: rooms.publicId })
+      .select({ id: rooms.id, publicId: rooms.publicId, code: rooms.code })
       .from(rooms)
-      .where(eq(rooms.publicId, roomPublicId))
+      .where(roomIdentifierCondition(roomPublicId))
       .limit(1);
     const room = roomRows[0];
     if (!room) throw new Response("Room not found", { status: 404 });
 
-    const gameRows = await this.dbClient.select({ id: games.id, state: games.state }).from(games).where(eq(games.roomId, room.id)).limit(1);
+    const gameRows = await this.dbClient
+      .select({ id: games.id, state: games.state })
+      .from(games)
+      .where(eq(games.roomId, room.id))
+      .limit(1);
     return { room, game: gameRows[0] ?? null };
   }
 
@@ -146,11 +161,19 @@ export class GameService {
       | { type: "pass" },
   ) {
     return this.dbClient.transaction(async (tx) => {
-      const roomRows = await tx.select({ id: rooms.id }).from(rooms).where(eq(rooms.publicId, roomPublicId)).limit(1);
+      const roomRows = await tx
+        .select({ id: rooms.id })
+        .from(rooms)
+        .where(roomIdentifierCondition(roomPublicId))
+        .limit(1);
       const room = roomRows[0];
       if (!room) throw new Response("Room not found", { status: 404 });
 
-      const gameRows = await tx.select({ id: games.id, state: games.state }).from(games).where(eq(games.roomId, room.id)).limit(1);
+      const gameRows = await tx
+        .select({ id: games.id, state: games.state })
+        .from(games)
+        .where(eq(games.roomId, room.id))
+        .limit(1);
       const row = gameRows[0];
       if (!row) throw new Response("Game not started", { status: 400 });
 
@@ -175,16 +198,42 @@ export class GameService {
       try {
         if (intent.type === "draw") {
           game.draw(actorPlayerId, 1);
-          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_drawn", payload: { actorPlayerId } });
+          await tx
+            .insert(gameEvents)
+            .values({
+              roomId: room.id,
+              gameId: row.id,
+              type: "card_drawn",
+              payload: { actorPlayerId },
+            });
         } else if (intent.type === "pass") {
           game.pass(actorPlayerId);
-          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "turn_passed", payload: { actorPlayerId } });
+          await tx
+            .insert(gameEvents)
+            .values({
+              roomId: room.id,
+              gameId: row.id,
+              type: "turn_passed",
+              payload: { actorPlayerId },
+            });
         } else {
           game.playCard(actorPlayerId, intent.cardId, {
             targetCardId: intent.targetCardId,
             targetPlayerId: intent.targetPlayerId,
           });
-          await tx.insert(gameEvents).values({ roomId: room.id, gameId: row.id, type: "card_played", payload: { actorPlayerId, cardId: intent.cardId, targetCardId: intent.targetCardId, targetPlayerId: intent.targetPlayerId } });
+          await tx
+            .insert(gameEvents)
+            .values({
+              roomId: room.id,
+              gameId: row.id,
+              type: "card_played",
+              payload: {
+                actorPlayerId,
+                cardId: intent.cardId,
+                targetCardId: intent.targetCardId,
+                targetPlayerId: intent.targetPlayerId,
+              },
+            });
         }
       } catch (error) {
         // ルール違反は 500 ではなく 400 で返し、画面に理由を出せるようにする。
@@ -211,4 +260,3 @@ export class GameService {
     });
   }
 }
-

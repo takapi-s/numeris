@@ -1,17 +1,18 @@
-import { Form, Link, href, redirect } from "react-router";
 import { db } from "@packages/db/client.server";
-import { rooms, roomPlayers } from "@packages/db/schemas";
+import { roomPlayers, rooms } from "@packages/db/schemas";
 import { desc, inArray } from "drizzle-orm";
-import type { Route } from "./+types/index";
+import { Form, Link, href, redirect } from "react-router";
 import { DeckService } from "../domain/DeckService";
 import { PlayerService } from "../domain/PlayerService";
+import { RoomService } from "../domain/RoomService";
 import { DeckRepository } from "../domain/repositories/DeckRepository";
 import { PlayerRepository } from "../domain/repositories/PlayerRepository";
-import { RoomService } from "../domain/RoomService";
 import { RoomRepository } from "../domain/repositories/RoomRepository";
+import type { Route } from "./+types/index";
 
 type RoomSummary = {
   publicId: string;
+  code: string;
   status: "waiting" | "in_game" | "finished";
   players: number;
 };
@@ -20,7 +21,10 @@ export const meta: Route.MetaFunction = () => [{ title: "Numeris" }];
 
 export async function loader(args: Route.LoaderArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.ensurePlayerFromSession(args.request);
   const activeDeck = me
     ? await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId)
@@ -30,6 +34,7 @@ export async function loader(args: Route.LoaderArgs) {
     .select({
       id: rooms.id,
       publicId: rooms.publicId,
+      code: rooms.code,
       status: rooms.status,
       createdAt: rooms.createdAt,
     })
@@ -51,6 +56,7 @@ export async function loader(args: Route.LoaderArgs) {
 
   const summaries: RoomSummary[] = roomRows.map((r) => ({
     publicId: String(r.publicId),
+    code: String(r.code ?? r.publicId),
     status: r.status,
     players: playersByRoomId.get(r.id) ?? 0,
   }));
@@ -60,9 +66,14 @@ export async function loader(args: Route.LoaderArgs) {
 
 export async function action(args: Route.ActionArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.requirePlayer(args.request);
-  const activeDeck = await new DeckService(new DeckRepository(dbClient)).requireActiveDeck(me.playerId);
+  const activeDeck = await new DeckService(new DeckRepository(dbClient)).requireActiveDeck(
+    me.playerId,
+  );
   const roomService = new RoomService(new RoomRepository(dbClient));
 
   const formData = await args.request.formData();
@@ -70,7 +81,7 @@ export async function action(args: Route.ActionArgs) {
 
   if (intent === "create_room") {
     const createdRoom = await roomService.createRoom(me.playerId, activeDeck.id);
-    throw redirect(href("/rooms/:roomID", { roomID: String(createdRoom.publicId) }));
+    throw redirect(href("/rooms/:roomID", { roomID: String(createdRoom.code) }));
   }
 
   throw new Response("Bad Request", { status: 400 });
@@ -79,7 +90,10 @@ export async function action(args: Route.ActionArgs) {
 function formatRoomStatus(status: RoomSummary["status"]) {
   switch (status) {
     case "waiting":
-      return { label: "募集中", tone: "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-400/25" };
+      return {
+        label: "募集中",
+        tone: "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-400/25",
+      };
     case "in_game":
       return { label: "対戦中", tone: "bg-sky-500/15 text-sky-200 ring-1 ring-sky-400/25" };
     case "finished":
@@ -106,7 +120,9 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
             </div>
             <div>
               <p className="text-xs font-medium text-zinc-300">Numeris</p>
-              <h1 className="text-lg font-semibold tracking-tight sm:text-xl">ルームを選んで対戦</h1>
+              <h1 className="text-lg font-semibold tracking-tight sm:text-xl">
+                ルームを選んで対戦
+              </h1>
             </div>
           </div>
 
@@ -198,7 +214,7 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
 
                   return (
                     <li
-                      key={room.publicId}
+                      key={room.code}
                       className="group relative overflow-hidden rounded-2xl bg-black/30 p-4 ring-1 ring-white/10 transition hover:bg-black/35"
                     >
                       <div className="pointer-events-none absolute inset-0 opacity-0 transition group-hover:opacity-100">
@@ -220,11 +236,9 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
                             ) : null}
                           </div>
                           <p className="mt-2 truncate text-sm font-semibold text-zinc-100">
-                            Room #{room.publicId}
+                            Room #{room.code}
                           </p>
-                          <p className="mt-1 text-xs text-zinc-400">
-                            プレイヤー {room.players}/4
-                          </p>
+                          <p className="mt-1 text-xs text-zinc-400">プレイヤー {room.players}/4</p>
                         </div>
 
                         <button
@@ -237,7 +251,7 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
                           ].join(" ")}
                           onClick={() => {
                             if (!canJoin) return;
-                            window.location.href = href("/rooms/:roomID", { roomID: room.publicId });
+                            window.location.href = href("/rooms/:roomID", { roomID: room.code });
                           }}
                           disabled={!canJoin}
                         >

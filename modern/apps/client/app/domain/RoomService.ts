@@ -12,7 +12,7 @@ export class RoomService {
   }
 
   async joinRoomByPublicId(roomPublicId: string, playerId: string) {
-    const room = await this.rooms.getRoomByPublicId(roomPublicId);
+    const room = await this.rooms.getRoomByIdentifier(roomPublicId);
     if (!room) throw new Response("Room not found", { status: 404 });
     await this.rooms.joinRoom(room.id, playerId, room.ownerPlayerId === playerId);
     return room;
@@ -21,7 +21,7 @@ export class RoomService {
   async leaveRoomByPublicId(roomPublicId: string, playerId: string) {
     await this.rooms.transaction(async (tx) => {
       const roomRepo = new RoomRepository(tx);
-      const room = await roomRepo.getRoomByPublicId(roomPublicId);
+      const room = await roomRepo.getRoomByIdentifier(roomPublicId);
       if (!room) return;
 
       await roomRepo.leaveRoom(room.id, playerId);
@@ -34,4 +34,3 @@ export class RoomService {
     throw redirect("/");
   }
 }
-
