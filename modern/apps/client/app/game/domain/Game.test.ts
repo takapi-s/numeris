@@ -159,18 +159,22 @@ describe("Game", () => {
 
     expect(game.getState().status).toBe("playing");
     expect(game.getState().currentTurnPlayerId).toBe("p2");
-    expect(game.getState().stalledTurns).toBe(1);
+    // 場が空なので手札は出せる = 詰みではないため、進捗扱いでカウンタは増えない
+    expect(game.getState().stalledTurns).toBe(0);
   });
 
-  it("ends as a deadlock draw when everyone passes a full round", () => {
+  it("ends as a deadlock draw when nobody can play and nobody can draw", () => {
     const state = stateFor();
     state.deck = [];
-    state.discardPile = [card("top", "red", 1)];
-    // 誰も場に合わせられない手札にする
+    state.discardPile = [];
+    // 死神しか持っておらず、山札も捨て札も空 = 完全に詰んだ状態
     for (const pid of ["p1", "p2", "p3"]) {
-      state.hands[pid] = [card(`${pid}-x`, "green", 9)];
+      state.hands[pid] = [{ ...card(`${pid}-x`, "green", 9), abilityName: "reaper" }];
     }
-    const game = Game.from(state, []);
+    const reaperOnly: AbilityDefinition[] = [
+      { name: "reaper", title: "死神", canPlayRule: { type: "never" } },
+    ];
+    const game = Game.from(state, reaperOnly);
 
     game.pass("p1");
     game.pass("p2");
@@ -184,6 +188,21 @@ describe("Game", () => {
     expect(next.winnerPlayerId).toBeNull();
   });
 
+  it("does not deadlock when a strategic pass happens but cards are playable", () => {
+    const state = stateFor();
+    state.deck = [];
+    state.discardPile = [];
+    const game = Game.from(state, []);
+
+    game.pass("p1");
+    game.pass("p2");
+    game.pass("p3");
+
+    const next = game.getState();
+    expect(next.status).toBe("playing"); // まだ出せるので終わらない
+    expect(next.stalledTurns).toBe(0);
+  });
+
   it("does not deadlock while a player is still making progress", () => {
     const state = stateFor();
     state.deck = [];
@@ -193,8 +212,8 @@ describe("Game", () => {
     state.hands.p3 = [card("p3-x", "green", 9), card("p3-y", "green", 8)];
     const game = Game.from(state, []);
 
-    game.pass("p1"); // 進捗なし 1
-    game.playCard("p2", playable.id); // 進捗あり -> リセット
+    game.pass("p1");
+    game.playCard("p2", playable.id);
 
     const next = game.getState();
     expect(next.status).toBe("playing");
@@ -310,6 +329,30 @@ describe("任意ドローの制限", () => {
     expect(game.getState().hasDrawnThisTurn).toBe(false);
     expect(() => game.draw("p2")).not.toThrow();
     expect(game.getState().hands.p2).toHaveLength(p2Before + 2);
+  });
+
+  it("もう一度の手番では任意ドローを引き直せる", () => {
+    const state = stateFor();
+    state.deck = [card("x1"), card("x2"), card("x3")];
+    const extraTurnAbility: AbilityDefinition[] = [
+      { name: "extraTurn", title: "もう一度", onPlayEffects: [{ type: "extraTurn" }] },
+    ];
+    const played = card("played", "red", 1);
+    played.abilityName = "extraTurn";
+    state.hands.p1 = [played, ...(state.hands.p1 ?? [])];
+    const game = Game.from(state, extraTurnAbility);
+
+    game.draw("p1"); // 1 回目の任意ドロー
+    expect(game.getState().hasDrawnThisTurn).toBe(true);
+
+    game.playCard("p1", played.id); // もう一度 -> 手番は p1 のまま
+
+    const afterPlay = game.getState();
+    expect(afterPlay.currentTurnPlayerId).toBe("p1");
+    expect(afterPlay.hasDrawnThisTurn).toBe(false); // 新しい手番として戻る
+
+    expect(() => game.draw("p1")).not.toThrow();
+    expect(game.getState().hasDrawnThisTurn).toBe(true);
   });
 
   it("引けずにターンを飛ばした場合も次のターンは引ける", () => {

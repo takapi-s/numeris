@@ -82,14 +82,16 @@ export class Game {
     }
 
     // 山札も捨て札も空で引けない。引き分けにはせず、このターンを飛ばして続行する。
-    this.markStalled();
+    // 出せるカードが残っているなら詰みではないので、デッドロック扱いにしない。
+    this.noteTurnOutcome(actorPlayerId);
     this.advanceTurn();
   }
 
   pass(actorPlayerId: string): void {
     if (this.state.status !== "playing") return;
     this.assertTurn(actorPlayerId);
-    this.markStalled();
+    // 出せるカードがあるなら「詰んでいない」のでデッドロック扱いにしない。
+    this.noteTurnOutcome(actorPlayerId);
     this.advanceTurn();
   }
 
@@ -106,17 +108,9 @@ export class Game {
 
     const card = hand[idx];
     if (!card) throw new Error("Card not in hand");
-    const top = this.state.discardPile[0] ?? null;
 
-    const baseCanPlay = !top || top.color === card.color || top.number === card.number;
+    if (!this.isPlayableCard(card)) throw new Error("Cannot play this card");
     const ability = card.abilityName ? (this.abilitiesByName.get(card.abilityName) ?? null) : null;
-
-    // canPlayRule は trait より優先する。"never" は虹でも覆せない。
-    const rule = ability?.canPlayRule ?? null;
-    if (rule?.type === "never") throw new Error("Cannot play this card");
-    const ruleBase = rule?.type === "always" ? true : baseCanPlay;
-    const canPlay = canPlayWithTraits(ruleBase, ability?.traitEffects);
-    if (!canPlay) throw new Error("Cannot play this card");
 
     hand.splice(idx, 1);
     this.state.discardPile.unshift(card);
@@ -141,10 +135,50 @@ export class Game {
     this.resolveHands();
     if (this.state.status !== "playing") return;
 
-    // 「もう一度」は手番を進めない。
-    if (control.extraTurn) return;
+    // 「もう一度」は手番を進めないが、新しい手番として任意ドローは引き直せる。
+    if (control.extraTurn) {
+      this.state.hasDrawnThisTurn = false;
+      return;
+    }
 
     this.advanceTurn(control.skipNext ? 2 : 1);
+  }
+
+  /**
+   * 場の一番上に対して、このカードが出せるか。
+   * playCard と pass 時のデッドロック判定で同じロジックを使う。
+   */
+  private isPlayableCard(card: GameCard): boolean {
+    const top = this.state.discardPile[0] ?? null;
+    const baseCanPlay = !top || top.color === card.color || top.number === card.number;
+    const ability = card.abilityName ? (this.abilitiesByName.get(card.abilityName) ?? null) : null;
+
+    // canPlayRule は trait より優先する。"never" は虹でも覆せない。
+    const rule = ability?.canPlayRule ?? null;
+    if (rule?.type === "never") return false;
+    const ruleBase = rule?.type === "always" ? true : baseCanPlay;
+    return canPlayWithTraits(ruleBase, ability?.traitEffects);
+  }
+
+  /** そのプレイヤーに合法手が 1 つでもあるか。 */
+  private hasLegalMove(playerId: string): boolean {
+    const hand = this.state.hands[playerId] ?? [];
+    return hand.some((card) => this.isPlayableCard(card));
+  }
+
+  /** 山札か捨て札が残っていて、引く余地があるか。 */
+  private canDrawAny(): boolean {
+    return this.state.deck.length > 0 || this.state.discardPile.length > 0;
+  }
+
+  /**
+   * 手番を手放したときの進捗判定。
+   * 合法手か引く余地が残っていれば「まだ進める」ので進捗として扱い、
+   * どちらも無いときだけ詰み（デッドロック候補）として数える。
+   */
+  private noteTurnOutcome(playerId: string) {
+    if (this.hasLegalMove(playerId) || this.canDrawAny()) this.markProgress();
+    else this.markStalled();
   }
 
   /** legacy/src/hooks/useGameLogic.ts:456-472 と同じく、捨て札を丸ごと山札へ戻す。 */
