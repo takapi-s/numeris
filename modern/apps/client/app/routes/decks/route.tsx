@@ -86,7 +86,7 @@ function buildPreviewCards(cardRows: CardSummary[], abilityRows: AbilitySummary[
 
 export async function loader(args: Route.LoaderArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
   const me = await playerService.ensurePlayerFromSession(args.request);
   const deckRepo = new DeckRepository(dbClient);
   const deckService = new DeckService(deckRepo);
@@ -169,7 +169,7 @@ export async function loader(args: Route.LoaderArgs) {
 
 export async function action(args: Route.ActionArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const me = await new PlayerService(new PlayerRepository(dbClient)).requirePlayer(args.request);
+  const me = await new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env).requirePlayer(args.request);
   const deckRepo = new DeckRepository(dbClient);
   const deckService = new DeckService(deckRepo);
   const formData = await args.request.formData();

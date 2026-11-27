@@ -29,7 +29,7 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const me = await new PlayerService(new PlayerRepository(dbClient as any)).requirePlayer(args.request);
+  const me = await new PlayerService(new PlayerRepository(dbClient as any), args.context.cloudflare.env).requirePlayer(args.request);
 
   const gameService = new GameService(dbClient);
   const { room, game } = await gameService.getGameByRoomPublicId(roomPublicId);
@@ -54,7 +54,7 @@ export async function action(args: Route.ActionArgs) {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const me = await new PlayerService(new PlayerRepository(dbClient as any)).requirePlayer(args.request);
+  const me = await new PlayerService(new PlayerRepository(dbClient as any), args.context.cloudflare.env).requirePlayer(args.request);
   const form = await args.request.formData();
   const intent = String(form.get("intent") ?? "");
 

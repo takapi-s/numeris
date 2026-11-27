@@ -13,7 +13,7 @@ import { PageShell } from "../../components/ui/PageShell";
 export const meta: Route.MetaFunction = () => [{ title: "Player Setup" }];
 
 export async function loader(args: Route.LoaderArgs) {
-  const session = await getSession(args.request);
+  const session = await getSession(args.request, args.context.cloudflare.env);
   if (session.get("playerId") && session.get("displayName")) {
     throw redirect("/");
   }
@@ -21,7 +21,7 @@ export async function loader(args: Route.LoaderArgs) {
 }
 
 export async function action(args: Route.ActionArgs) {
-  const existingSession = await getSession(args.request);
+  const existingSession = await getSession(args.request, args.context.cloudflare.env);
   if (existingSession.get("playerId") && existingSession.get("displayName")) {
     throw redirect("/");
   }
@@ -38,12 +38,12 @@ export async function action(args: Route.ActionArgs) {
   if (!created) throw new Response("Failed to create player", { status: 500 });
   await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(created.id);
 
-  const session = await getSession(args.request);
+  const session = await getSession(args.request, args.context.cloudflare.env);
   session.set("playerId", created.id);
   session.set("displayName", created.displayName);
 
   throw redirect("/", {
-    headers: { "Set-Cookie": await commitSession(session) },
+    headers: { "Set-Cookie": await commitSession(session, args.context.cloudflare.env) },
   });
 }
 

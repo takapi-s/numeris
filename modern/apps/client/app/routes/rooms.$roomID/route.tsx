@@ -35,7 +35,7 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
 
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
   const me = await playerService.requirePlayer(args.request);
   const deckRepo = new DeckRepository(dbClient);
   const deckService = new DeckService(deckRepo);
@@ -91,7 +91,7 @@ export async function action(args: Route.ActionArgs) {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
   const me = await playerService.requirePlayer(args.request);
   const roomService = new RoomService(new RoomRepository(dbClient));
   const deckService = new DeckService(new DeckRepository(dbClient));

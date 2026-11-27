@@ -20,7 +20,7 @@ export const meta: Route.MetaFunction = () => [{ title: "Numeris" }];
 
 export async function loader(args: Route.LoaderArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
   const me = await playerService.ensurePlayerFromSession(args.request);
   const activeDeck = me
     ? await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId)
@@ -60,7 +60,7 @@ export async function loader(args: Route.LoaderArgs) {
 
 export async function action(args: Route.ActionArgs) {
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(new PlayerRepository(dbClient), args.context.cloudflare.env);
   const me = await playerService.requirePlayer(args.request);
   const activeDeck = await new DeckService(new DeckRepository(dbClient)).requireActiveDeck(me.playerId);
   const roomService = new RoomService(new RoomRepository(dbClient));
