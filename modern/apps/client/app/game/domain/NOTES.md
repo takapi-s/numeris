@@ -43,6 +43,8 @@ legacy を正とし、modern 側で意図的に変えた点だけをここに残
 | 再接続・切断 | `onDisconnect` で `disconnect` 状態にし、ルームへ戻す | 未実装 | 未着手（Supabase Presence 実装時に再検討） |
 | ターン制限時間 | `setTimer(20)` のカウントダウン | 未実装 | 未着手 |
 | 永続化 | Firebase Realtime Database | Postgres (`games.state` に JSONB) | アーキテクチャ差異。ルールには影響しない |
+| 終了の通知 | `rooms/{id}/gameState="win"` と `rooms/{id}/winner` のみ（イベントログは無い） | 上記に加えて `rooms.status="finished"` と `game_events` の `game_finished`（payload: `{ status, winnerPlayerId }`）を記録 | **modern で追加**。`rooms` に `waiting`/`in_game`/`finished` の列挙があり、ルーム一覧とイベント欄に終了を反映する必要があるため。ルール（勝者判定・再シャッフル・手番順）には影響しない |
+| 終了後の intent | `gameState` が `win`/`draw` になると画面側が離脱する。Firebase 側に拒否ロジックは無い | ドメインは no-op、`GameService.applyIntent` は status が `playing` 以外なら書き込みをせず即 return | **modern で追加**。no-op のままイベントだけ記録すると `card_played` 等の幻イベントが残るため |
 
 ## 未対応として残している点
 

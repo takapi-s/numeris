@@ -4,6 +4,8 @@ import { gameEvents, rooms } from "@packages/db/schemas";
 import { desc, eq } from "drizzle-orm";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import { GameService } from "../../domain/GameService";
+import { describeGameResult } from "../../game/domain/gameResult";
+import type { GameState } from "../../game/domain/GameState";
 import { PlayerService } from "../../domain/PlayerService";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import { db } from "@packages/db/client.server";
@@ -88,6 +90,11 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
     return (hands[me.playerId] ?? []) as Array<any>;
   }, [state, me.playerId]);
 
+  const result = useMemo(
+    () => describeGameResult(state as GameState | null | undefined, me.playerId),
+    [state, me.playerId],
+  );
+
   const refreshEvents = useCallback(async () => {
     try {
       const supabase = supabaseBrowser();
@@ -162,14 +169,28 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
                 {me.displayName} <span className="text-zinc-500">({me.playerId})</span>
               </p>
             </div>
-            <Badge tone={game ? "info" : "warning"}>{game ? "進行中" : "未開始"}</Badge>
+            <Badge tone={result.tone}>{result.statusLabel}</Badge>
           </CardHeader>
 
           <CardContent>
+            {result.headline ? (
+              <div
+                className="mb-4 rounded-xl border border-white/15 bg-black/30 p-4"
+                data-testid="game-result"
+              >
+                <p className="text-base font-semibold text-zinc-100">{result.headline}</p>
+                {result.detail ? <p className="mt-1 text-sm text-zinc-300">{result.detail}</p> : null}
+                <p className="mt-2 text-xs text-zinc-400">
+                  ゲームは終了しました。操作は無効です。
+                </p>
+              </div>
+            ) : null}
             {myHand.length === 0 ? (
               <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-6 text-center">
                 <p className="text-sm font-medium text-zinc-200">手札がありません</p>
-                <p className="mt-1 text-sm text-zinc-400">Draw でカードを引いてください。</p>
+                <p className="mt-1 text-sm text-zinc-400">
+                  {result.isOver ? "ゲームは終了しています。" : "Draw でカードを引いてください。"}
+                </p>
               </div>
             ) : (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -193,7 +214,13 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
                     <input type="hidden" name="intent" value="play" />
                     <input type="hidden" name="cardId" value={c.id} />
                     <div className="mt-3">
-                      <Button variant="secondary" size="sm" className="w-full" type="submit">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="w-full"
+                        type="submit"
+                        disabled={!result.canAct}
+                      >
                         Play
                       </Button>
                     </div>
@@ -211,24 +238,31 @@ export default function GameRoute({ loaderData }: Route.ComponentProps) {
               <p className="mt-1 text-sm text-zinc-300">ゲーム操作</p>
             </CardHeader>
             <CardContent className="space-y-2">
-              <Form method="post" className="contents">
-                <input type="hidden" name="intent" value="start" />
-                <Button variant="primary" className="w-full" type="submit">
-                  Start（未開始なら）
-                </Button>
-              </Form>
+              {!game ? (
+                <Form method="post" className="contents">
+                  <input type="hidden" name="intent" value="start" />
+                  <Button variant="primary" className="w-full" type="submit">
+                    Start（未開始なら）
+                  </Button>
+                </Form>
+              ) : null}
               <Form method="post" className="contents">
                 <input type="hidden" name="intent" value="draw" />
-                <Button variant="secondary" className="w-full" type="submit">
+                <Button variant="secondary" className="w-full" type="submit" disabled={!result.canAct}>
                   Draw
                 </Button>
               </Form>
               <Form method="post" className="contents">
                 <input type="hidden" name="intent" value="pass" />
-                <Button variant="ghost" className="w-full" type="submit">
+                <Button variant="ghost" className="w-full" type="submit" disabled={!result.canAct}>
                   Pass
                 </Button>
               </Form>
+              {result.isOver ? (
+                <p className="pt-1 text-xs text-zinc-400">
+                  ゲームは終了しています。Room に戻って結果を確認してください。
+                </p>
+              ) : null}
             </CardContent>
           </Card>
 

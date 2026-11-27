@@ -16,6 +16,7 @@ import { AbilityRepository } from "./repositories/AbilityRepository";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import type { GameCard, GameState } from "../game/domain/GameState";
 import { Game, makeInitialState } from "../game/domain/Game";
+import { isGameOverState, planGameFinish } from "../game/domain/gameFinish";
 
 function shuffle<T>(arr: T[]): T[] {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -143,6 +144,11 @@ export class GameService {
       const row = gameRows[0];
       if (!row) throw new Response("Game not started", { status: 400 });
 
+      // 終了済みの試合には触らない。ドメイン側は無言の no-op なので、
+      // ここで弾かないと card_played 等の幻イベントだけが記録される。
+      const previousState = row.state as GameState;
+      if (isGameOverState(previousState)) return previousState;
+
       const abilityRepo = new AbilityRepository(tx as any);
       const abilityRows = await abilityRepo.listAll();
       const abilityDefs: AbilityDefinition[] = abilityRows.map((r: any) => ({
@@ -169,6 +175,20 @@ export class GameService {
 
       const nextState = game.getState();
       await tx.update(games).set({ state: nextState }).where(eq(games.id, row.id));
+
+      // 終了確定（勝者 or 引き分け）はルーム状態とイベントに残す。以前は games.state だけが更新され、
+      // ルーム一覧もイベント欄も終了を反映していなかった。
+      const finish = planGameFinish(previousState, nextState);
+      if (finish.shouldRecordFinish && finish.roomStatus && finish.payload) {
+        await tx.update(rooms).set({ status: finish.roomStatus }).where(eq(rooms.id, room.id));
+        await tx.insert(gameEvents).values({
+          roomId: room.id,
+          gameId: row.id,
+          type: "game_finished",
+          payload: finish.payload,
+        });
+      }
+
       return nextState;
     });
   }
