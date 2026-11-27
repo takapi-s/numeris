@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Form, Link, href } from "react-router";
+import { Form, Link, href, data } from "react-router";
 import { gameEvents, rooms } from "@packages/db/schemas";
 import { desc, eq } from "drizzle-orm";
 import { supabaseBrowser } from "../../lib/supabase.client";
@@ -82,9 +82,9 @@ export async function action(args: Route.ActionArgs) {
 
     throw new Response("Unknown intent", { status: 400 });
   } catch (error) {
-    // ルール違反は 400 で返ってくる。画面に理由を出して操作をやり直させる。
+    // ルール違反は 400 で返ってくる。HTTP も 400 にしつつ、actionData で画面に理由を出す。
     if (error instanceof Response && error.status === 400) {
-      return { error: await error.text() };
+      return data({ error: await error.text() }, { status: 400 });
     }
     throw error;
   }
