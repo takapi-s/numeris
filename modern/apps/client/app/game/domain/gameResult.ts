@@ -2,19 +2,27 @@ import type { GameState, GameStatus } from "./GameState";
 
 export type GameResultTone = "neutral" | "success" | "info" | "warning" | "danger";
 
+/** 勝敗バッジ。Figma の WIN / LOSE / DRAW に対応する。 */
+export type GameResultBadge = "WIN" | "LOSE" | "DRAW" | "PLAYING" | "NOT_STARTED";
+
 /** 画面に渡す表示値。描画そのものはテストできないため、分岐はここに閉じ込める。 */
 export type GameResultView = {
   status: GameStatus | "not_started";
   statusLabel: string;
   tone: GameResultTone;
+  badge: GameResultBadge;
   /** play / draw / pass を押せるか。終了済み・未開始は false。 */
   canAct: boolean;
   isOver: boolean;
   winnerPlayerId: string | null;
   winnerDisplayName: string | null;
   isViewerWinner: boolean;
+  /** 見出し（「あなたの勝ちです」など）。 */
   headline: string | null;
   detail: string | null;
+  drawReason: "simultaneous" | "deadlock" | null;
+  /** 終了後に次にやることを伝える1行。 */
+  nextAction: string | null;
 };
 
 const STATUS_LABEL: Record<GameStatus, string> = {
@@ -44,6 +52,15 @@ function displayNameOf(state: GameState, playerId: string | null): string | null
   return state.players.find((p) => p.playerId === playerId)?.displayName ?? null;
 }
 
+/** 手札が 0 枚のプレイヤー名。同時上がりの相手を文言に出すために使う。 */
+function emptyHandNames(state: GameState, excludePlayerId: string): string[] {
+  const hands = state.hands ?? {};
+  return state.players
+    .filter((p) => p.playerId !== excludePlayerId)
+    .filter((p) => (hands[p.playerId]?.length ?? 0) === 0)
+    .map((p) => p.displayName);
+}
+
 export function describeGameResult(
   state: GameState | null | undefined,
   viewerPlayerId: string,
@@ -53,13 +70,16 @@ export function describeGameResult(
       status: "not_started",
       statusLabel: "未開始",
       tone: "warning",
+      badge: "NOT_STARTED",
       canAct: false,
       isOver: false,
       winnerPlayerId: null,
       winnerDisplayName: null,
       isViewerWinner: false,
       headline: null,
-      detail: "Start でゲームを開始します。",
+      detail: "対戦相手が揃ったら開始してください。",
+      drawReason: null,
+      nextAction: null,
     };
   }
 
@@ -71,16 +91,21 @@ export function describeGameResult(
 
   if (status === "finished") {
     // 勝者IDがあっても players に居ない（退出など）ことがあるので、名前解決できない場合を分ける。
-    const headline = winnerDisplayName ? `勝者: ${winnerDisplayName}` : "ゲーム終了";
+    const headline = isViewerWinner
+      ? "あなたの勝ちです"
+      : winnerDisplayName
+        ? `${winnerDisplayName} さんの勝ちです`
+        : "対戦が終了しました";
     const detail = winnerDisplayName
       ? isViewerWinner
-        ? "あなたの勝ちです。"
-        : `${winnerDisplayName} の勝ちです。`
+        ? "手札が0枚になりました。ほかのプレイヤーより先に上がりです。"
+        : "手札が0枚になった人が勝ちです。次の対戦に挑戦できます。"
       : "勝者を名前で特定できませんでした。";
     return {
       status,
       statusLabel: STATUS_LABEL[status],
       tone: STATUS_TONE[status],
+      badge: isViewerWinner ? "WIN" : "LOSE",
       canAct: false,
       isOver: true,
       winnerPlayerId,
@@ -88,27 +113,49 @@ export function describeGameResult(
       isViewerWinner,
       headline,
       detail,
+      drawReason: null,
+      nextAction: "ルームに戻ると、もう一度対戦を始められます。",
     };
   }
 
   if (status === "draw") {
-    const drawDetail =
-      normalized.drawReason === "simultaneous"
-        ? "全員が同時に上がりました。"
-        : normalized.drawReason === "deadlock"
-          ? "山札も捨て札も尽きて、誰もカードを出せなくなりました。"
-          : "引き分けです。";
+    const reason: "simultaneous" | "deadlock" =
+      normalized.drawReason === "deadlock" ? "deadlock" : "simultaneous";
+
+    if (reason === "simultaneous") {
+      const others = emptyHandNames(normalized, viewerPlayerId);
+      const partners = others.length ? others.join("さんと") : "ほかのプレイヤー";
+      return {
+        status,
+        statusLabel: STATUS_LABEL[status],
+        tone: STATUS_TONE[status],
+        badge: "DRAW",
+        canAct: false,
+        isOver: true,
+        winnerPlayerId: null,
+        winnerDisplayName: null,
+        isViewerWinner: false,
+        headline: "同時上がりで引き分け",
+        detail: `あなたと${partners}さんが同じタイミングで手札0枚になりました。勝者は決まりません。`,
+        drawReason: reason,
+        nextAction: "勝者は出ません。ルームに戻って次の対戦を始めてください。",
+      };
+    }
+
     return {
       status,
       statusLabel: STATUS_LABEL[status],
       tone: STATUS_TONE[status],
+      badge: "DRAW",
       canAct: false,
       isOver: true,
       winnerPlayerId: null,
       winnerDisplayName: null,
       isViewerWinner: false,
-      headline: "引き分け",
-      detail: drawDetail,
+      headline: "これ以上進めないため引き分け",
+      detail: "全員が出せるカードを持たず、山札も捨て札も空でした。1周した時点で終了しました。",
+      drawReason: reason,
+      nextAction: "勝者は出ません。ルームに戻って次の対戦を始めてください。",
     };
   }
 
@@ -116,6 +163,7 @@ export function describeGameResult(
     status,
     statusLabel: STATUS_LABEL[status],
     tone: STATUS_TONE[status],
+    badge: "PLAYING",
     canAct: true,
     isOver: false,
     winnerPlayerId: null,
@@ -123,5 +171,7 @@ export function describeGameResult(
     isViewerWinner: false,
     headline: null,
     detail: null,
+    drawReason: null,
+    nextAction: null,
   };
 }

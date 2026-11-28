@@ -1,7 +1,9 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Form, Link, data, href, useRevalidator } from "react-router";
+import { Form, Link, data, href, useNavigation, useRevalidator } from "react-router";
+import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
+import { ResultPanel } from "../../components/game/ResultPanel";
 import { PlayingCard } from "../../components/game/PlayingCard";
 import { Pill } from "../../components/ui/Pill";
 import { GameService } from "../../domain/GameService";
@@ -131,6 +133,7 @@ function seatPosition(index: number, total: number): { left: number; top: number
 export default function GameRoute({ loaderData, actionData }: Route.ComponentProps) {
   const { room, game, me, abilities } = loaderData;
   const revalidator = useRevalidator();
+  const navigation = useNavigation();
   const state = game?.state ?? null;
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -422,6 +425,18 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           >
             いまの色：{table.discardTop?.color ?? "なし"}
           </div>
+
+          {navigation.state !== "idle" ? <GameTableSkeleton /> : null}
+
+          {/* 勝敗パネル */}
+          {result.isOver ? (
+            <ResultPanel
+              result={result}
+              onBackToRoom={() => {
+                window.location.href = href("/rooms/:roomID", { roomID: room.code });
+              }}
+            />
+          ) : null}
 
           {/* ガイド行（状態メッセージの唯一の場所） */}
           <p

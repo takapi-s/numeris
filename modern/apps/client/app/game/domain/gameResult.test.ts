@@ -47,10 +47,11 @@ describe("describeGameResult", () => {
     expect(view.statusLabel).toBe("終了");
     expect(view.canAct).toBe(false);
     expect(view.isOver).toBe(true);
-    expect(view.headline).toBe("勝者: Two");
+    expect(view.headline).toBe("Two さんの勝ちです");
     expect(view.winnerDisplayName).toBe("Two");
     expect(view.isViewerWinner).toBe(false);
-    expect(view.detail).toBe("Two の勝ちです。");
+    expect(view.badge).toBe("LOSE");
+    expect(view.detail).toContain("手札が0枚になった人が勝ちです");
   });
 
   it("marks the viewer as the winner when the winner is the viewer", () => {
@@ -61,8 +62,8 @@ describe("describeGameResult", () => {
     const view = describeGameResult(state, "p1");
 
     expect(view.isViewerWinner).toBe(true);
-    expect(view.headline).toBe("勝者: One");
-    expect(view.detail).toBe("あなたの勝ちです。");
+    expect(view.headline).toBe("あなたの勝ちです");
+    expect(view.badge).toBe("WIN");
   });
 
   it("explains a simultaneous finish in the draw detail", () => {
@@ -73,7 +74,9 @@ describe("describeGameResult", () => {
 
     const view = describeGameResult(state, "p1");
 
-    expect(view.detail).toBe("全員が同時に上がりました。");
+    expect(view.headline).toBe("同時上がりで引き分け");
+    expect(view.drawReason).toBe("simultaneous");
+    expect(view.detail).toContain("同じタイミングで手札0枚");
   });
 
   it("explains a deadlock in the draw detail", () => {
@@ -84,7 +87,9 @@ describe("describeGameResult", () => {
 
     const view = describeGameResult(state, "p1");
 
-    expect(view.detail).toBe("山札も捨て札も尽きて、誰もカードを出せなくなりました。");
+    expect(view.headline).toBe("これ以上進めないため引き分け");
+    expect(view.drawReason).toBe("deadlock");
+    expect(view.detail).toContain("山札も捨て札も空");
   });
 
   it("shows a draw without a winner and disables actions", () => {
@@ -96,7 +101,7 @@ describe("describeGameResult", () => {
 
     expect(view.status).toBe("draw");
     expect(view.statusLabel).toBe("引き分け");
-    expect(view.headline).toBe("引き分け");
+    expect(view.badge).toBe("DRAW");
     expect(view.canAct).toBe(false);
     expect(view.isOver).toBe(true);
     expect(view.winnerPlayerId).toBeNull();
@@ -114,7 +119,7 @@ describe("describeGameResult", () => {
     expect(view.winnerPlayerId).toBe("gone");
     expect(view.winnerDisplayName).toBeNull();
     expect(view.isViewerWinner).toBe(false);
-    expect(view.headline).toBe("ゲーム終了");
+    expect(view.headline).toBe("対戦が終了しました");
     expect(view.detail).toBe("勝者を名前で特定できませんでした。");
     expect(view.canAct).toBe(false);
   });
