@@ -1,6 +1,8 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { findUnimplementedEffects } from "../abilities/AbilityEngine";
 import type { AbilityDefinition, AbilityEffect } from "../abilities/AbilityTypes";
+import { ABILITY_RULES } from "../abilities/abilityDefinitions";
 import { Game, makeInitialState } from "./Game";
 import type { GameCard, GameState } from "./GameState";
 
@@ -17,30 +19,18 @@ const ability = (
   extra: Partial<AbilityDefinition> = {},
 ): AbilityDefinition => ({ name, title: name, onPlayEffects, ...extra });
 
-const ABILITIES: AbilityDefinition[] = [
-  ability("normal"),
-  ability("skip", [{ type: "skipNext" }]),
-  ability("reverse", [{ type: "reverseTurnOrder" }]),
-  ability("draw", [{ type: "draw", target: "next", n: 1 }]),
-  ability("drawTwoAll", [{ type: "draw", target: "allOpponents", n: 2 }]),
-  ability("opponentDraw", [{ type: "draw", target: "allOpponents", n: 1 }]),
-  ability("rainbow", null, { traitEffects: [{ type: "canPlayOverride", value: "always" }] }),
-  ability("reaper", null, { canPlayRule: { type: "never" } }),
-  ability("extraTurn", [{ type: "extraTurn" }]),
-  ability("chain", [{ type: "chainSameNumber" }]),
-  ability("refresh", [{ type: "refreshOwnHand" }]),
-  ability("rebuild", [{ type: "discardThenDraw", discardN: 2, drawN: 2 }]),
-  ability("perfect", [{ type: "perfectMatch", matchDiscardN: 2, mismatchDrawN: 1 }]),
-  ability("Uno", [{ type: "drawIfFewCards", target: "self", threshold: 1, n: 2 }]),
-  ability("lightning", [{ type: "drawIfFewCards", target: "all", threshold: 2, n: 2 }]),
-  ability("swap", [{ type: "passAllHandsToNext" }]),
-  ability("copy", [{ type: "copyPreviousOnPlay" }]),
-  ability("forceTrade", [{ type: "tradeWithNext" }]),
-  ability("discard", [{ type: "discardOwnCard" }]),
-  ability("giveCard", [{ type: "giveCardToTarget" }]),
-  ability("curse", [{ type: "transformOwnCardAbility", to: "reaper" }]),
-  ability("prism", [{ type: "transformOwnCardAbility", to: "rainbow" }]),
-];
+/**
+ * テスト対象は「シードが DB に書くのと同じ表」。
+ * 効果をテスト側にもう一度書くと、片方だけ直されてテストが通る（＝DB が空でも緑になる）ので、
+ * ここは `abilityDefinitions.ts` の明示テーブルをそのまま使う。
+ */
+const ABILITIES: AbilityDefinition[] = ABILITY_RULES.map((rule) => ({
+  name: rule.name,
+  title: rule.name,
+  canPlayRule: rule.canPlayRule,
+  onPlayEffects: rule.onPlayEffects,
+  traitEffects: rule.traitEffects,
+}));
 
 function baseState(playerCount = 3, handSize = 3): GameState {
   const players = Array.from({ length: playerCount }, (_, i) => ({
@@ -440,6 +430,37 @@ describe("効果定義の検証", () => {
   it("22 種すべての効果タイプが実装済みである", () => {
     expect(ABILITIES).toHaveLength(22);
     expect(findUnimplementedEffects(ABILITIES)).toEqual([]);
+  });
+
+  it("効果定義は CSV の 22 種を過不足なく覆う（シードと同じ表）", async () => {
+    const csv = await readFile(
+      new URL("../../../../../packages/db/seeds/data/NormalDeck.csv", import.meta.url),
+      "utf8",
+    );
+    const names = csv
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .slice(1)
+      .map((line) => line.split(",")[0]?.trim() ?? "")
+      .filter(Boolean);
+
+    expect(names).toHaveLength(22);
+    expect(ABILITY_RULES.map((a) => a.name).sort()).toEqual([...names].sort());
+  });
+
+  it("on_play_effects は 22 種すべて配列（null を書かない）で、空なのは normal / rainbow / reaper だけ", () => {
+    for (const rule of ABILITY_RULES) {
+      expect(Array.isArray(rule.onPlayEffects)).toBe(true);
+    }
+    const empty = ABILITY_RULES.filter((a) => a.onPlayEffects.length === 0).map((a) => a.name);
+    expect(empty.sort()).toEqual(["normal", "rainbow", "reaper"]);
+  });
+
+  it("reaper は can_play_rule: never、rainbow は trait_effects で常時出せる", () => {
+    const reaper = ABILITY_RULES.find((a) => a.name === "reaper");
+    const rainbow = ABILITY_RULES.find((a) => a.name === "rainbow");
+    expect(reaper?.canPlayRule).toEqual({ type: "never" });
+    expect(rainbow?.traitEffects).toEqual([{ type: "canPlayOverride", value: "always" }]);
   });
 
   it("未知の効果タイプは検出される", () => {

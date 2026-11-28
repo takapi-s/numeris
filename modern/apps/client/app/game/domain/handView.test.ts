@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import type { GameCard, GameState } from "./GameState";
-import { describeHand, isCardPlayable } from "./handView";
+import { describeHand, isCardPlayable, playableHint } from "./handView";
 
-function card(id: string, color: "red" | "green" | "blue", number: number, abilityName?: string): GameCard {
+function card(
+  id: string,
+  color: "red" | "green" | "blue",
+  number: number,
+  abilityName?: string,
+): GameCard {
   return { id, color, number, abilityName: abilityName ?? null };
 }
 
@@ -33,11 +38,15 @@ describe("isCardPlayable", () => {
   });
 
   it("never は虹でも覆せない", () => {
-    expect(isCardPlayable(card("e", "red", 5, "reaper"), top, byName.get("reaper") ?? null)).toBe(false);
+    expect(isCardPlayable(card("e", "red", 5, "reaper"), top, byName.get("reaper") ?? null)).toBe(
+      false,
+    );
   });
 
   it("always は場に合わなくても出せる", () => {
-    expect(isCardPlayable(card("f", "blue", 9, "rainbow"), top, byName.get("rainbow") ?? null)).toBe(true);
+    expect(
+      isCardPlayable(card("f", "blue", 9, "rainbow"), top, byName.get("rainbow") ?? null),
+    ).toBe(true);
   });
 });
 
@@ -61,15 +70,20 @@ describe("describeHand", () => {
   }
 
   it("出せるカードと出せないカードを分ける", () => {
-    const views = describeHand(stateFor([card("a", "red", 1), card("b", "green", 9)]), "p1", byName);
+    const views = describeHand(
+      stateFor([card("a", "red", 1), card("b", "green", 9)]),
+      "p1",
+      byName,
+    );
     expect(views.map((v) => v.playable)).toEqual([true, false]);
-    expect(views[1]?.reason).toBe("場の色か数字を合わせてください");
+    expect(views[0]?.reason).toBeNull();
+    expect(views[1]?.reason).toBe("赤でも5でもありません");
   });
 
   it("死神は理由つきで出せない", () => {
     const views = describeHand(stateFor([card("c", "red", 6, "reaper")]), "p1", byName);
     expect(views[0]?.playable).toBe(false);
-    expect(views[0]?.reason).toBe("このカードは場に出せません");
+    expect(views[0]?.reason).toBe("死神は出せません");
   });
 
   it("対象選択が必要な効果を示す", () => {
@@ -90,5 +104,16 @@ describe("describeHand", () => {
 
   it("手札が無ければ空", () => {
     expect(describeHand(stateFor([]), "p1", byName)).toEqual([]);
+  });
+});
+
+describe("playableHint", () => {
+  it("場の色と数字を日本語で案内する", () => {
+    expect(playableHint(card("top", "red", 4))).toBe("赤、または4を出せます");
+    expect(playableHint(card("top", "blue", 0))).toBe("青、または0を出せます");
+  });
+
+  it("場が空なら何でも出せると案内する", () => {
+    expect(playableHint(null)).toBe("場にカードがありません。どのカードでも出せます");
   });
 });

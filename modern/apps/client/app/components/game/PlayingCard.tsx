@@ -103,12 +103,19 @@ export function PlayingCard({
   return (
     <Tag
       {...(interactive
-        ? { type: "button" as const, onClick, onDoubleClick, disabled }
+        ? {
+            type: "button" as const,
+            // 出せないカードも「フォーカスで理由を読める」ようにするため、
+            // ネイティブの disabled は付けない（disabled 要素はフォーカスできない）。
+            onClick: disabled ? undefined : onClick,
+            onDoubleClick: disabled ? undefined : onDoubleClick,
+          }
         : onDoubleClick
           ? { onDoubleClick }
           : {})}
       data-testid={testId}
       aria-pressed={interactive ? selected : undefined}
+      aria-disabled={interactive && disabled ? true : undefined}
       aria-describedby={description ? tipId : undefined}
       tabIndex={interactive ? undefined : 0}
       onMouseEnter={() => description && setTipOpen(true)}
@@ -119,7 +126,7 @@ export function PlayingCard({
         "group relative block shrink-0 text-left transition",
         "focus-visible:outline-[3px] focus-visible:outline-table-accent focus-visible:outline-offset-2",
         interactive && !disabled ? "cursor-pointer hover:brightness-105" : "",
-        disabled ? "cursor-not-allowed opacity-50" : "",
+        disabled ? "cursor-not-allowed opacity-60" : "",
       ].join(" ")}
       style={{ width: s.width, height: s.height }}
     >

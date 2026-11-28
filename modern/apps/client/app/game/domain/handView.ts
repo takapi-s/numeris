@@ -42,6 +42,40 @@ function requirementOf(ability: AbilityDefinition | null): HandCardRequirement {
   return null;
 }
 
+const COLOR_LABEL: Record<string, string> = {
+  red: "赤",
+  green: "緑",
+  blue: "青",
+  yellow: "黄",
+};
+
+/** 画面に出す色名（DB の色コードを日本語にする）。 */
+export function colorLabel(color: string): string {
+  return COLOR_LABEL[color] ?? color;
+}
+
+/**
+ * 手札の上に常時出す「何を出せるか」。
+ * 場の一番上に合わせて説明を変える（場が無ければ何でも出せる）。
+ */
+export function playableHint(top: GameCard | null): string {
+  if (!top) return "場にカードがありません。どのカードでも出せます";
+  return `${colorLabel(top.color)}、または${top.number}を出せます`;
+}
+
+/** 出せない理由。押す前・フォーカス時に見せる用（サーバーの 400 文言とは別）。 */
+export function unplayableReason(
+  card: GameCard,
+  top: GameCard | null,
+  ability: AbilityDefinition | null,
+): string {
+  if (ability?.canPlayRule?.type === "never") {
+    return `${ability.title || card.abilityName || "このカード"}は出せません`;
+  }
+  if (!top) return "場の色か数字を合わせてください";
+  return `${colorLabel(top.color)}でも${top.number}でもありません`;
+}
+
 function hintOf(requirement: HandCardRequirement): string | null {
   if (requirement === "card") return "出す前に手札から1枚選びます";
   if (requirement === "playerThenCard") return "相手を選んでから、渡すカードを選びます";
@@ -62,13 +96,7 @@ export function describeHand(
     const ability = card.abilityName ? (abilitiesByName.get(card.abilityName) ?? null) : null;
     const playable = isCardPlayable(card, top, ability);
     const requirement = playable ? requirementOf(ability) : null;
-    let reason: string | null = null;
-    if (!playable) {
-      reason =
-        ability?.canPlayRule?.type === "never"
-          ? "このカードは場に出せません"
-          : "場の色か数字を合わせてください";
-    }
+    const reason = playable ? null : unplayableReason(card, top, ability);
     return {
       card,
       abilityTitle: ability?.title ?? null,
