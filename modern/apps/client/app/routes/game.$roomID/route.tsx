@@ -1,22 +1,22 @@
 import { db } from "@packages/db/client.server";
-import { gameEvents } from "@packages/db/schemas";
-import { desc, eq } from "drizzle-orm";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Form, Link, data, href } from "react-router";
-import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
-import { Card, CardContent, CardHeader } from "../../components/ui/Card";
-import { PageShell } from "../../components/ui/PageShell";
+import { Form, Link, data, href, useRevalidator } from "react-router";
+import { OpponentSeat } from "../../components/game/OpponentSeat";
+import { PlayingCard } from "../../components/game/PlayingCard";
+import { Pill } from "../../components/ui/Pill";
 import { GameService } from "../../domain/GameService";
 import { PlayerService } from "../../domain/PlayerService";
+import { AbilityRepository } from "../../domain/repositories/AbilityRepository";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
+import type { AbilityDefinition } from "../../game/abilities/AbilityTypes";
 import type { GameState } from "../../game/domain/GameState";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
+import { describeHand } from "../../game/domain/handView";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
 
-export const meta: Route.MetaFunction = () => [{ title: "Game" }];
+export const meta: Route.MetaFunction = () => [{ title: "TABLE" }];
 
 /** フォーム未送信の項目を undefined として扱う（空文字を対象IDにしない）。 */
 function optionalFormValue(value: FormDataEntryValue | null): string | undefined {
@@ -27,9 +27,9 @@ function optionalFormValue(value: FormDataEntryValue | null): string | undefined
 
 type LoaderData = {
   room: { id: number; publicId: string; code: string };
-  game: { id: number; state: any } | null;
-  events: Array<{ type: string; createdAt: string }>;
+  game: { id: number; state: GameState } | null;
   me: { playerId: string; displayName: string };
+  abilities: AbilityDefinition[];
 };
 
 export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
@@ -45,12 +45,15 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   const gameService = new GameService(dbClient);
   const { room, game } = await gameService.getGameByRoomPublicId(roomPublicId);
 
-  const eventRows = await dbClient
-    .select({ type: gameEvents.type, createdAt: gameEvents.createdAt })
-    .from(gameEvents)
-    .where(eq(gameEvents.roomId, room.id))
-    .orderBy(desc(gameEvents.createdAt))
-    .limit(20);
+  // 手札の「出せる/出せない」を押す前に見せるため、アビリティ定義も画面へ渡す。
+  const abilityRows = await new AbilityRepository(dbClient as any).listAll();
+  const abilities: AbilityDefinition[] = abilityRows.map((r: any) => ({
+    name: r.name,
+    title: r.title,
+    canPlayRule: (r.canPlayRule as any) ?? null,
+    onPlayEffects: (r.onPlayEffects as any) ?? null,
+    traitEffects: (r.traitEffects as any) ?? null,
+  }));
 
   return {
     room: {
@@ -58,9 +61,9 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
       publicId: String(room.publicId),
       code: String(room.code ?? room.publicId),
     },
-    game: game ? { id: game.id, state: game.state as any } : null,
-    events: eventRows.map((e) => ({ type: e.type, createdAt: e.createdAt.toISOString() })),
+    game: game ? { id: game.id, state: game.state as GameState } : null,
     me,
+    abilities,
   };
 }
 
@@ -88,7 +91,7 @@ export async function action(args: Route.ActionArgs) {
     }
     if (intent === "play") {
       const cardId = String(form.get("cardId") ?? "");
-      if (!cardId) throw new Response("cardId required", { status: 400 });
+      if (!cardId) throw new Response("カードを選んでください", { status: 400 });
       await gameService.applyIntent(roomPublicId, me.playerId, {
         type: "play",
         cardId,
@@ -106,54 +109,55 @@ export async function action(args: Route.ActionArgs) {
   } catch (error) {
     // ルール違反は 400 で返ってくる。HTTP も 400 にしつつ、actionData で画面に理由を出す。
     if (error instanceof Response && error.status === 400) {
+      // サーバーの日本語文言をそのまま出す（クライアントで文言を作らない）
       return data({ error: await error.text() }, { status: 400 });
     }
     throw error;
   }
 }
 
+/** 相手席の配置（2人=上1 / 3人=上2 / 4人=上2+左右1 / 5人=上2+左右2）。 */
+function seatPosition(index: number, total: number): { left: number; top: number } | null {
+  if (total === 1) return { left: 538, top: 0 };
+  const tops = [
+    { left: 396, top: 0 },
+    { left: 680, top: 0 },
+  ];
+  if (index < 2) return tops[index] ?? null;
+  if (index === 2) return { left: 24, top: 194 };
+  return { left: 1120, top: 194 };
+}
+
 export default function GameRoute({ loaderData, actionData }: Route.ComponentProps) {
-  const { room, game, events, me } = loaderData;
-  const [realtimeEvents, setRealtimeEvents] = useState(events);
-  const state = game?.state as any;
+  const { room, game, me, abilities } = loaderData;
+  const revalidator = useRevalidator();
+  const state = game?.state ?? null;
+
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [targetPlayerId, setTargetPlayerId] = useState<string | null>(null);
+  const [showRules, setShowRules] = useState(false);
+
   const actionError =
     actionData && typeof actionData === "object" && "error" in actionData
       ? String((actionData as { error: unknown }).error)
       : null;
-  const table = useMemo(
-    () => describeGameTable(state as GameState | null | undefined, me.playerId),
-    [state, me.playerId],
-  );
-  const myHand = useMemo(() => {
-    const hands = state?.hands ?? {};
-    return (hands[me.playerId] ?? []) as Array<any>;
-  }, [state, me.playerId]);
 
-  const result = useMemo(
-    () => describeGameResult(state as GameState | null | undefined, me.playerId),
-    [state, me.playerId],
+  const abilitiesByName = useMemo(() => new Map(abilities.map((a) => [a.name, a])), [abilities]);
+  const table = useMemo(() => describeGameTable(state, me.playerId), [state, me.playerId]);
+  const result = useMemo(() => describeGameResult(state, me.playerId), [state, me.playerId]);
+  const hand = useMemo(
+    () => describeHand(state, me.playerId, abilitiesByName),
+    [state, me.playerId, abilitiesByName],
   );
 
-  const refreshEvents = useCallback(async () => {
-    try {
-      const supabase = supabaseBrowser();
-      const { data, error } = await supabase
-        .from("game_events")
-        .select("type, created_at")
-        .eq("room_id", room.id)
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (error || !data) return;
-      setRealtimeEvents(
-        data.map((row: any) => ({
-          type: row.type,
-          createdAt: new Date(row.created_at).toISOString(),
-        })),
-      );
-    } catch {
-      // env未設定など
-    }
-  }, [room.id]);
+  const selected = hand.find((h) => h.card.id === selectedCardId) ?? null;
+  const opponents = table.opponents;
+  const playerCount = state?.players?.length ?? 1;
+
+  // Realtime: イベントが増えたら loader を取り直して盤面を更新する。
+  const refresh = useCallback(() => {
+    if (revalidator.state === "idle") revalidator.revalidate();
+  }, [revalidator]);
 
   useEffect(() => {
     let channel: ReturnType<ReturnType<typeof supabaseBrowser>["channel"]> | null = null;
@@ -164,252 +168,411 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "game_events", filter: `room_id=eq.${room.id}` },
-          () => void refreshEvents(),
+          () => refresh(),
         )
         .subscribe();
     } catch {
-      // env未設定など
+      // env 未設定など（ローカルで Supabase が無い場合）
     }
-
     return () => {
       channel?.unsubscribe();
     };
-  }, [room.id, refreshEvents]);
+  }, [room.id, refresh]);
+
+  const deckEmpty = table.deckCount === 0;
+  const discardEmpty = table.discardCount === 0;
+  const canDrawNow = Boolean(game) && result.canAct && !state?.hasDrawnThisTurn && !deckEmpty;
+  const drawLabel = state?.hasDrawnThisTurn || deckEmpty ? "引けません" : "引く";
+  const drawReason = !game
+    ? null
+    : state?.hasDrawnThisTurn
+      ? "このターンは引きました"
+      : deckEmpty
+        ? "山札が空です"
+        : !result.canAct
+          ? "相手の手番です"
+          : null;
+
+  const guideMessage = (() => {
+    if (result.isOver) return "対戦は終了しました。下のパネルから結果を確認できます。";
+    if (!game) return "対戦相手が揃ったら開始してください。";
+    if (!table.isViewerTurn) {
+      return `${table.currentTurnDisplayName ?? "相手"} さんの手番です。`;
+    }
+    if (deckEmpty && discardEmpty) {
+      return "山札も捨て札も空です。引けませんが、カードは出せます（対戦は続きます）。";
+    }
+    if (deckEmpty) {
+      return "山札を切り直します（捨て札を全部シャッフルして新しい山札にします）。";
+    }
+    return "あなたの手番です。手札からカードを選んで出してください。";
+  })();
 
   return (
-    <PageShell>
-      <header className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-table-ink-muted">Game</p>
-          <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
-            Room #{room.code}
-          </h1>
+    <div className="min-h-dvh bg-table-bg text-table-ink">
+      <header className="mx-auto flex h-[88px] w-full max-w-[1440px] items-center px-12">
+        <div className="flex items-baseline gap-4">
+          <span className="text-[23px] font-bold leading-none text-table-accent">TABLE</span>
+          <span className="text-[12px] font-medium text-table-ink-muted">numeris</span>
+        </div>
+        <div className="flex flex-1 justify-center">
+          <Pill tone="panel" className="w-[322px]" data-testid="room-code">
+            {`ROOM  ${room.code}   /   ${playerCount}人で対戦中`}
+          </Pill>
         </div>
         <div className="flex items-center gap-2">
-          <Link to={href("/rooms/:roomID", { roomID: room.code })}>
-            <Button variant="secondary" size="sm" type="button">
-              Room
-            </Button>
-          </Link>
-          <Link to={href("/")}>
-            <Button variant="ghost" size="sm" type="button">
-              Home
-            </Button>
+          <button
+            type="button"
+            onClick={() => setShowRules((v) => !v)}
+            className="h-[38px] w-[84px] rounded-btn border border-table-border text-[13px] font-medium text-table-ink hover:bg-table-pill"
+          >
+            ルール
+          </button>
+          <Link
+            to={href("/")}
+            className="inline-flex h-[38px] w-[110px] items-center justify-center rounded-btn border border-table-border text-[13px] font-medium text-table-ink hover:bg-table-pill"
+          >
+            退出
           </Link>
         </div>
       </header>
+      <div className="mx-auto w-full max-w-[1440px] px-12">
+        <div className="h-px w-full bg-table-border" />
+      </div>
+
+      <main className="mx-auto w-full max-w-[1440px] px-12">
+        <div className="relative h-[520px] w-full">
+          {/* 卓（カプセル）844×342 */}
+          <div
+            className="absolute"
+            style={{
+              left: 202,
+              top: 22,
+              width: 844,
+              height: 342,
+              background: "var(--color-table-felt)",
+              borderRadius: 171,
+              border: "1px solid var(--color-table-felt-line)",
+            }}
+          >
+            <div
+              className="absolute"
+              style={{
+                left: 15,
+                top: 15,
+                width: 814,
+                height: 312,
+                borderRadius: 156,
+                border: "1px solid var(--color-table-felt-in)",
+              }}
+            />
+          </div>
+
+          {/* 相手席 */}
+          {opponents.map((o, i) => {
+            const pos = seatPosition(i, opponents.length);
+            if (!pos) return null;
+            return (
+              <div key={o.playerId} className="absolute z-20" style={pos}>
+                <OpponentSeat
+                  displayName={o.displayName}
+                  handCount={o.handCount}
+                  isTurn={o.playerId === table.currentTurnPlayerId}
+                  placement={i < 2 ? "top" : "side"}
+                />
+              </div>
+            );
+          })}
+
+          {/* 手番ピル 224×34 */}
+          {game ? (
+            <div
+              className="absolute z-30 flex items-center justify-center rounded-pill bg-table-accent text-[14px] font-bold text-table-accent-ink"
+              style={{ left: 560, top: 84, width: 224, height: 34 }}
+              data-testid="turn-pill"
+            >
+              {table.isViewerTurn
+                ? "あなたの手番"
+                : `${table.currentTurnDisplayName ?? "相手"} の手番`}
+            </div>
+          ) : null}
+
+          <span
+            className="absolute z-10 text-[12px] font-medium text-table-ink-muted"
+            style={{ left: 870, top: 118 }}
+          >
+            時計回り →
+          </span>
+
+          {/* 山札 */}
+          {!deckEmpty ? (
+            <div className="absolute z-20" style={{ left: 493, top: 120 }} data-testid="deck-stack">
+              <div className="relative h-[120px] w-[84px]">
+                {[8, 4, 0].map((offset, i) => (
+                  <div
+                    key={offset}
+                    className="absolute flex items-center justify-center"
+                    style={{
+                      left: offset,
+                      top: offset * -1,
+                      width: 84,
+                      height: 120,
+                      background: "var(--color-card-back)",
+                      border: "1px solid var(--color-card-back-line)",
+                      borderRadius: 8,
+                      zIndex: i,
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-center"
+                      style={{
+                        width: 74,
+                        height: 110,
+                        border: "1px solid var(--color-card-back-inset)",
+                        borderRadius: 5,
+                      }}
+                    >
+                      <span className="text-[23px] font-bold text-table-accent">T</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="absolute z-20 flex items-center justify-center rounded-card border border-dashed border-table-border text-[11px] text-table-ink-muted"
+              style={{ left: 493, top: 150, width: 84, height: 60 }}
+              data-testid="deck-empty"
+            >
+              山札なし
+            </div>
+          )}
+
+          {/* 引くボタン 124×34 */}
+          <Form method="post" className="absolute z-20" style={{ left: 481, top: 255 }}>
+            <input type="hidden" name="intent" value="draw" />
+            <button
+              type="submit"
+              disabled={!canDrawNow}
+              data-testid="draw-button"
+              className={[
+                "h-[34px] w-[124px] rounded-card-out border text-[13px] font-bold",
+                canDrawNow
+                  ? "text-table-accent"
+                  : "cursor-not-allowed border-table-border bg-table-sunken text-table-ink-muted",
+              ].join(" ")}
+              style={
+                canDrawNow
+                  ? {
+                      background: "var(--color-table-draw)",
+                      borderColor: "var(--color-table-draw-line)",
+                    }
+                  : undefined
+              }
+            >
+              {game ? drawLabel : "開始"}
+            </button>
+          </Form>
+
+          <div
+            className="absolute z-20 text-center text-[11px] font-medium text-table-ink-muted"
+            style={{ left: 401, top: 296, width: 284 }}
+          >
+            山札 {table.deckCount}
+            {drawReason ? (
+              <div className="mt-1" data-testid="draw-reason">
+                {drawReason}
+              </div>
+            ) : null}
+          </div>
+
+          {/* 捨て札 92×132 */}
+          <div className="absolute z-20" style={{ left: 661, top: 112 }} data-testid="discard-pile">
+            {table.discardTop ? (
+              <PlayingCard card={table.discardTop} size="discard" testId="discard-top" />
+            ) : (
+              <div
+                className="flex items-center justify-center rounded-card-out border border-dashed border-table-border text-[11px] text-table-ink-muted"
+                style={{ width: 92, height: 132 }}
+              >
+                場なし
+              </div>
+            )}
+          </div>
+
+          <div
+            className="absolute z-20 text-center text-[12px] font-medium text-table-ink"
+            style={{ left: 636, top: 261, width: 142 }}
+          >
+            {table.discardTop
+              ? `${table.discardTop.color} ${table.discardTop.number}`
+              : "場のカード（なし）"}
+          </div>
+
+          <div
+            className="absolute z-20 flex items-center justify-center rounded-pill-sm text-[11px] font-medium"
+            style={{
+              left: 656,
+              top: 298,
+              width: 102,
+              height: 26,
+              background: "var(--color-table-draw)",
+              color: "var(--color-table-accent)",
+            }}
+          >
+            いまの色：{table.discardTop?.color ?? "なし"}
+          </div>
+
+          {/* ガイド行（状態メッセージの唯一の場所） */}
+          <p
+            className="absolute z-20 text-center text-[15px] font-medium text-table-ink"
+            style={{ left: 500, top: 386, width: 520 }}
+            data-testid="guide"
+          >
+            {guideMessage}
+          </p>
+        </div>
+
+        {/* 手札パネル 1344×224 */}
+        <div
+          className="relative mt-6 h-[224px] w-full rounded-hand border border-table-border bg-table-panel"
+          data-testid="hand-panel"
+        >
+          <p
+            className="absolute text-[10px] font-bold tracking-[0.12em] text-table-ink-muted"
+            style={{ left: 28, top: 22 }}
+          >
+            YOUR HAND
+          </p>
+          <p className="absolute text-[17px] font-bold text-table-ink" style={{ left: 28, top: 46 }}>
+            {me.displayName}
+          </p>
+          <p className="absolute text-[13px] text-table-ink-muted" style={{ left: 28, top: 80 }}>
+            手札 {hand.length}枚
+          </p>
+
+          {/* 出そうとしているカード */}
+          {selected ? (
+            <div className="absolute z-10" style={{ left: 27, top: 132 }}>
+              <PlayingCard card={selected.card} size="preview" />
+              <p className="mt-1 w-[62px] text-center text-[9px] leading-tight text-table-ink-muted">
+                出そうとしているカード
+              </p>
+            </div>
+          ) : null}
+
+          {/* 手札カード x=306+86n（選択中は持ち上げ） */}
+          <div className="absolute inset-0">
+            {hand.map((h, i) => (
+              <div
+                key={h.card.id}
+                className="absolute"
+                style={{ left: 306 + i * 86, top: selectedCardId === h.card.id ? 30 : 46 }}
+              >
+                <PlayingCard
+                  card={h.card}
+                  selected={selectedCardId === h.card.id}
+                  disabled={!h.playable || !result.canAct}
+                  onClick={() => {
+                    if (!h.playable || !result.canAct) return;
+                    setSelectedCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                    setTargetPlayerId(null);
+                  }}
+                  testId="hand-card"
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* 主CTA 238×56（2段操作: 選ぶ → 出す） */}
+          <Form method="post" className="absolute z-20" style={{ left: 1078, top: 58 }}>
+            <input type="hidden" name="intent" value="play" />
+            <input type="hidden" name="cardId" value={selectedCardId ?? ""} />
+            <input type="hidden" name="targetCardId" value="" />
+            <input type="hidden" name="targetPlayerId" value={targetPlayerId ?? ""} />
+            <button
+              type="submit"
+              disabled={!selected || !selected.playable || !result.canAct}
+              data-testid="play-button"
+              className="h-[56px] w-[238px] rounded-cta bg-table-accent text-[15px] font-bold text-table-accent-ink hover:brightness-105 disabled:cursor-not-allowed disabled:bg-table-sunken disabled:text-table-ink-muted"
+            >
+              {selected ? "選んだカードを出す" : "カードを選ぶ"}
+            </button>
+          </Form>
+
+          <Form method="post" className="absolute z-20" style={{ left: 1078, top: 124 }}>
+            <input type="hidden" name="intent" value="pass" />
+            <button
+              type="submit"
+              disabled={!result.canAct}
+              className="h-[34px] w-[238px] rounded-card-out border border-table-border text-[12px] font-medium text-table-ink hover:bg-table-pill disabled:cursor-not-allowed disabled:text-table-ink-muted"
+            >
+              パス
+            </button>
+          </Form>
+
+          <p
+            className="absolute text-[11px] leading-relaxed text-table-ink-muted"
+            style={{ left: 1080, top: 170, width: 238 }}
+          >
+            {selected
+              ? `${selected.abilityTitle ?? "効果なし"} — ${
+                  selected.reason ?? selected.targetHint ?? "そのまま出せます"
+                }`
+              : "カードを選ぶと、ここに出せるかどうかが出ます。"}
+          </p>
+        </div>
+      </main>
 
       {actionError ? (
         <div
-          className="mt-4 rounded-btn border border-table-border bg-table-pill p-4"
-          data-testid="game-error"
+          className="mx-auto mt-4 flex w-full max-w-[1440px] items-center gap-3 px-12"
           role="alert"
+          data-testid="game-error"
         >
-          <p className="text-sm font-semibold text-table-ink">{actionError}</p>
+          <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
+            ERROR 400
+          </span>
+          <p className="text-[13px] text-table-ink">{actionError}</p>
         </div>
       ) : null}
 
-      <section className="mt-6 grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-table-ink">My Hand</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">
-                {me.displayName} <span className="text-table-ink-muted">({me.playerId})</span>
-              </p>
-            </div>
-            <Badge tone={result.tone}>{result.statusLabel}</Badge>
-          </CardHeader>
-
-          <CardContent>
-            {result.headline ? (
-              <div
-                className="mb-4 rounded-btn border border-table-border bg-table-surface p-4"
-                data-testid="game-result"
-              >
-                <p className="text-base font-semibold text-table-ink">{result.headline}</p>
-                {result.detail ? (
-                  <p className="mt-1 text-sm text-table-ink-muted">{result.detail}</p>
-                ) : null}
-                <p className="mt-2 text-xs text-table-ink-muted">ゲームは終了しました。操作は無効です。</p>
-              </div>
-            ) : null}
-            {myHand.length === 0 ? (
-              <div className="rounded-btn border border-dashed border-table-border bg-table-sunken p-6 text-center">
-                <p className="text-sm font-medium text-table-ink">手札がありません</p>
-                <p className="mt-1 text-sm text-table-ink-muted">
-                  {result.isOver ? "ゲームは終了しています。" : "Draw でカードを引いてください。"}
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {myHand.map((c) => (
-                  <Form
-                    key={c.id}
-                    method="post"
-                    className="rounded-panel bg-table-surface p-4 border border-table-border"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-table-ink">
-                          {c.color} {c.number}
-                        </p>
-                        <p className="mt-1 truncate text-xs text-table-ink-muted">
-                          {c.abilityName ?? "-"}
-                        </p>
-                      </div>
-                      <Badge tone="neutral" className="shrink-0">
-                        #{String(c.id).slice(0, 4)}
-                      </Badge>
-                    </div>
-                    <input type="hidden" name="intent" value="play" />
-                    <input type="hidden" name="cardId" value={c.id} />
-                    <div className="mt-3">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        className="w-full"
-                        type="submit"
-                        disabled={!result.canAct}
-                      >
-                        Play
-                      </Button>
-                    </div>
-                  </Form>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <div className="space-y-4">
-          <Card>
-            <CardHeader>
-              <h2 className="text-sm font-semibold text-table-ink">Table</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">場と手番</p>
-            </CardHeader>
-            <CardContent className="space-y-3" data-testid="game-table">
-              <div>
-                <p className="text-xs text-table-ink-muted">捨て札（これに色か数字を合わせる）</p>
-                {table.discardTop ? (
-                  <p className="mt-1 flex items-baseline gap-2">
-                    <span className="text-lg font-semibold text-table-ink">
-                      {table.discardTop.color} {table.discardTop.number}
-                    </span>
-                    <span className="text-xs text-table-ink-muted">
-                      {table.discardTop.abilityName ?? "効果なし"}
-                    </span>
-                  </p>
-                ) : (
-                  <p className="mt-1 text-sm text-table-ink-muted">まだ場にカードがありません</p>
-                )}
-                <p className="mt-1 text-xs text-table-ink-muted">
-                  捨て札 {table.discardCount} 枚 / 山札 {table.deckCount} 枚
-                </p>
-              </div>
-
-              <div className="rounded-btn bg-table-surface p-3 border border-table-border">
-                <p className="text-xs text-table-ink-muted">手番</p>
-                <p className="mt-1 text-sm font-semibold text-table-ink">
-                  {table.currentTurnDisplayName ?? "不明"}
-                  {table.isViewerTurn ? (
-                    <span className="ml-2 text-table-accent">あなたの番です</span>
-                  ) : (
-                    <span className="ml-2 text-table-ink-muted">待ち</span>
-                  )}
-                </p>
-              </div>
-
-              {table.opponents.length ? (
-                <ul className="space-y-1">
-                  {table.opponents.map((o) => (
-                    <li key={o.playerId} className="flex items-center justify-between text-sm">
-                      <span className="truncate text-table-ink">{o.displayName}</span>
-                      <span className="text-table-ink-muted">手札 {o.handCount} 枚</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <h2 className="text-sm font-semibold text-table-ink">Actions</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">ゲーム操作</p>
-            </CardHeader>
-            <CardContent className="space-y-2">
-              {!game ? (
-                <Form method="post" className="contents">
-                  <input type="hidden" name="intent" value="start" />
-                  <Button variant="primary" className="w-full" type="submit">
-                    Start（未開始なら）
-                  </Button>
-                </Form>
-              ) : null}
-              <Form method="post" className="contents">
-                <input type="hidden" name="intent" value="draw" />
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  type="submit"
-                  disabled={!result.canAct}
-                >
-                  Draw
-                </Button>
-              </Form>
-              <Form method="post" className="contents">
-                <input type="hidden" name="intent" value="pass" />
-                <Button variant="ghost" className="w-full" type="submit" disabled={!result.canAct}>
-                  Pass
-                </Button>
-              </Form>
-              {result.isOver ? (
-                <p className="pt-1 text-xs text-table-ink-muted">
-                  ゲームは終了しています。Room に戻って結果を確認してください。
-                </p>
-              ) : null}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-table-ink">Events</h2>
-                <p className="mt-1 text-sm text-table-ink-muted">Realtime（直近20件）</p>
-              </div>
-              <Badge tone="neutral">{realtimeEvents.length}</Badge>
-            </CardHeader>
-            <CardContent>
-              <ul className="space-y-2 text-sm">
-                {realtimeEvents.map((e, idx) => (
-                  <li
-                    key={`${e.createdAt}-${idx}`}
-                    className="rounded-btn bg-table-surface p-3 border border-table-border"
-                  >
-                    <p className="text-xs text-table-ink-muted">{e.createdAt}</p>
-                    <p className="mt-1 font-semibold text-table-ink">{e.type}</p>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+      {showRules ? (
+        <div className="mx-auto mt-4 w-full max-w-[1440px] px-12">
+          <div className="rounded-panel border border-table-border bg-table-panel p-6 text-[13px] leading-relaxed text-table-ink">
+            <p className="font-bold text-table-accent">ルール（要点）</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-table-ink-muted">
+              <li>場の色か数字が同じカードを出せます。場が空なら何でも出せます。</li>
+              <li>任意ドローは1ターンに1回。効果による強制ドローは制限外です。</li>
+              <li>山札が尽きたら捨て札を切り直します。両方空でも対戦は続きます。</li>
+              <li>手札が0枚になった人の勝ち。同時上がりとデッドロックは引き分けです。</li>
+            </ul>
+            <button
+              type="button"
+              onClick={() => setShowRules(false)}
+              className="mt-4 h-9 rounded-btn border border-table-border px-3 text-[13px] text-table-ink"
+            >
+              閉じる
+            </button>
+          </div>
         </div>
-      </section>
+      ) : null}
 
-      <section className="mt-4">
-        <Card>
-          <CardHeader>
-            <h2 className="text-sm font-semibold text-table-ink">State（暫定）</h2>
-            <p className="mt-1 text-sm text-table-ink-muted">デバッグ表示</p>
-          </CardHeader>
-          <CardContent>
-            <pre className="overflow-x-auto rounded-btn bg-table-sunken p-4 text-xs text-table-ink border border-table-border">
-              {JSON.stringify(game?.state ?? {}, null, 2)}
-            </pre>
-          </CardContent>
-        </Card>
-      </section>
-    </PageShell>
+      {!game ? (
+        <div className="mx-auto mt-4 w-full max-w-[1440px] px-12">
+          <Form method="post">
+            <input type="hidden" name="intent" value="start" />
+            <button
+              type="submit"
+              className="h-[56px] w-[238px] rounded-cta bg-table-accent text-[15px] font-bold text-table-accent-ink"
+            >
+              対戦を開始
+            </button>
+          </Form>
+        </div>
+      ) : null}
+
+      <div className="h-8" />
+    </div>
   );
 }
