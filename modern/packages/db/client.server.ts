@@ -4,7 +4,12 @@ import postgres from "postgres";
 
 /**
  * リクエスト単位の DB 計測。
- * Server-Timing の `db;dur` に出す。計測点は postgres-js のクエリ呼び出しのみ。
+ * Server-Timing の `db;dur` に出す。`queries` は発行した SQL ステートメント数。
+ *
+ * 注意: postgres-js の呼び出し回数を数えると `BEGIN`/`COMMIT` を 1 回と数えてしまい、
+ * トランザクション内のステートメントが数に入らない。件数は Drizzle のクエリロガー
+ * （ステートメントごとに 1 回呼ばれる）で数える。時間は postgres-js 呼び出しを包んで
+ * 測る（トランザクションは begin〜commit の合計になる）。
  */
 export type DbTiming = { ms: number; queries: number };
 
@@ -24,8 +29,20 @@ function record(ms: number) {
   const timing = storage.getStore();
   if (!timing) return;
   timing.ms += ms;
+}
+
+function countStatement() {
+  const timing = storage.getStore();
+  if (!timing) return;
   timing.queries += 1;
 }
+
+/** ステートメント単位のカウンタ（Drizzle のロガーフック）。 */
+const statementCounter = {
+  logQuery() {
+    countStatement();
+  },
+};
 
 function timed<T>(fn: () => T): T {
   const start = performance.now();
@@ -79,5 +96,5 @@ function instrument<T extends AnyFn>(target: T): T {
 export const db = (env: { DATABASE_URL: string }) => {
   const client = postgres(env.DATABASE_URL, { prepare: false });
   const timedClient = instrument(client as unknown as AnyFn);
-  return drizzle(timedClient as never);
+  return drizzle(timedClient as never, { logger: statementCounter });
 };
