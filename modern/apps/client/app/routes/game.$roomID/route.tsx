@@ -1,5 +1,5 @@
 import { db } from "@packages/db/client.server";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Form, Link, data, href, useNavigation, useRevalidator, useSubmit } from "react-router";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
@@ -20,7 +20,7 @@ import {
 import type { GameCard, GameState } from "../../game/domain/GameState";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
-import { dropTargetFor, isOverDropZone } from "../../game/domain/dragPlay";
+import { dropTargetFor, isDragStarted, isOverDropZone } from "../../game/domain/dragPlay";
 import { describeHand } from "../../game/domain/handView";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
@@ -166,7 +166,11 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const [targetCardId, setTargetCardId] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
   const submit = useSubmit();
-  const [drag, setDrag] = useState<{ id: string; startY: number; lift: number } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; lift: number } | null>(null);
+  // 掴んだ位置は再描画に使わないので ref に持つ（state にすると pointermove ごとに stale になる）。
+  const dragStartRef = useRef<{ id: string; startY: number } | null>(null);
+  // ドラッグとして処理した直後の click を 1 回だけ捨てる（選択のトグルと二重に走らせない）。
+  const suppressClickRef = useRef(false);
   const [optimistic, setOptimistic] = useState<{ removedId: string; top: GameCard } | null>(null);
   const [everLoaded, setEverLoaded] = useState(Boolean(game));
 
@@ -249,17 +253,24 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
   // サーバー状態が返ってきたら楽観的更新を解除する（失敗時も元に戻る）。
   // 初回ロードだけ全画面スケルトンを出す。
+  // 解除は navigation が idle に戻ってから。actionData の到着だけで解除すると
+  // 再検証の loader 応答が届く前の 1 フレームだけ古い手札が出て、カードが戻って見える。
   useEffect(() => {
     if (game?.state) setEverLoaded(true);
-    setOptimistic(null);
-  }, [game?.state, actionData]);
+    if (navigation.state === "idle") setOptimistic(null);
+  }, [game?.state, actionData, navigation.state]);
 
   // Esc はキャンセル。2ステップ目の Esc は相手選択に戻る（選択は破棄しない）。
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (drag) setDrag(null);
+      if (drag || dragStartRef.current) {
+        // 掴んだまま Esc を押したら、その pointerup では出さない。
+        dragStartRef.current = null;
+        suppressClickRef.current = true;
+        setDrag(null);
+      }
       if (targetCardId) setTargetCardId(null);
       else if (targetPlayerId) setTargetPlayerId(null);
       else if (selectedCardId) setSelectedCardId(null);
@@ -301,6 +312,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     <div className="flex h-dvh w-full items-center justify-center overflow-hidden bg-table-bg text-table-ink">
       <div
         className="relative shrink-0 bg-table-bg"
+        data-dragging={drag ? "true" : undefined}
         style={{
           width: 1440,
           height: 900,
@@ -690,32 +702,62 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                     filter: isDragging ? "drop-shadow(0 12px 18px rgba(0,0,0,0.55))" : undefined,
                     cursor: h.playable && result.canAct ? "grab" : "not-allowed",
                   }}
+                  data-dragging={isDragging ? "true" : undefined}
                   onPointerDown={(event) => {
                     if (!result.canAct) return;
                     if (!h.playable) return;
+                    // マウスは左ボタンだけで掴む。
+                    if (event.pointerType === "mouse" && event.button !== 0) return;
+                    // ブラウザ既定のドラッグ（画像のネイティブ DnD・テキスト選択）を止める。
+                    // 止めないと最初の pointermove で dragstart → pointercancel が飛び、
+                    // ここで掴んだ状態が即座に解除されてしまう。
+                    event.preventDefault();
+                    // キャプチャはカードの BUTTON に取る。ラッパー（親）に取ると
+                    // click / dblclick のターゲットがラッパーへ付け替わり、
+                    // カード内の onClick / onDoubleClick が発火しなくなる。
+                    const cardEl = (
+                      event.target instanceof Element ? event.target.closest("button") : null
+                    ) as HTMLButtonElement | null;
                     try {
-                      event.currentTarget.setPointerCapture(event.pointerId);
+                      (cardEl ?? event.currentTarget).setPointerCapture(event.pointerId);
                     } catch {
                       // 一部の環境ではキャプチャできないが、ドラッグ自体は継続できる
                     }
-                    setDrag({ id: h.card.id, startY: event.clientY, lift: 0 });
+                    // preventDefault すると既定の mousedown が止まりフォーカスも移らない。
+                    // ←/→ と Enter のキー操作は焦点がカードにあることが前提なので明示的に移す。
+                    cardEl?.focus({ preventScroll: true });
+                    dragStartRef.current = { id: h.card.id, startY: event.clientY };
+                    suppressClickRef.current = false;
+                    setDrag(null);
                   }}
                   onPointerMove={(event) => {
-                    if (!drag || drag.id !== h.card.id) return;
-                    setDrag({ ...drag, lift: Math.max(0, drag.startY - event.clientY) });
+                    const start = dragStartRef.current;
+                    if (!start || start.id !== h.card.id) return;
+                    const lift = Math.max(0, start.startY - event.clientY);
+                    if (!isDragStarted(lift)) return;
+                    setDrag({ id: h.card.id, lift });
                   }}
                   onPointerUp={(event) => {
-                    if (!drag || drag.id !== h.card.id) return;
-                    const lift = Math.max(0, drag.startY - event.clientY);
-                    const decision = dropTargetFor(lift, h.playable);
+                    const start = dragStartRef.current;
+                    if (!start || start.id !== h.card.id) return;
+                    dragStartRef.current = null;
+                    const lift = Math.max(0, start.startY - event.clientY);
                     setDrag(null);
+                    // 動いていなければクリック。選択はカードの onClick に任せる
+                    // （ここでも選択すると click のトグルと二重になる）。
+                    if (!isDragStarted(lift)) return;
+                    suppressClickRef.current = true;
+                    const decision = dropTargetFor(lift, h.playable);
                     if (decision === "play") {
                       playCard(h);
                     } else {
                       setSelectedCardId(h.card.id);
                     }
                   }}
-                  onPointerCancel={() => setDrag(null)}
+                  onPointerCancel={() => {
+                    dragStartRef.current = null;
+                    setDrag(null);
+                  }}
                 >
                   <PlayingCard
                     card={h.card}
@@ -726,6 +768,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                       !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
                     }
                     onClick={() => {
+                      if (suppressClickRef.current) {
+                        suppressClickRef.current = false;
+                        return;
+                      }
                       if (!result.canAct) return;
                       if (needsCard) {
                         if (h.card.id === selectedCardId) return;

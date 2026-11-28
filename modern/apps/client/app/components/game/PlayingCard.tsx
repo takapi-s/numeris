@@ -148,6 +148,7 @@ export function PlayingCard({
               height={s.illust.size}
               alt=""
               aria-hidden="true"
+              draggable={false}
               className="absolute select-none"
               style={{ left: s.illust.left, top: s.illust.top }}
             />

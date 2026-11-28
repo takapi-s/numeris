@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { DROP_THRESHOLD, dropTargetFor, isOverDropZone } from "./dragPlay";
+import {
+  DRAG_START_THRESHOLD,
+  DROP_THRESHOLD,
+  dropTargetFor,
+  isDragStarted,
+  isOverDropZone,
+} from "./dragPlay";
+
+describe("isDragStarted", () => {
+  it("しきい値未満はクリック扱い、以上はドラッグ扱い", () => {
+    expect(isDragStarted(0)).toBe(false);
+    expect(isDragStarted(DRAG_START_THRESHOLD - 1)).toBe(false);
+    expect(isDragStarted(DRAG_START_THRESHOLD)).toBe(true);
+    expect(isDragStarted(200)).toBe(true);
+  });
+
+  it("下方向の移動もドラッグとして扱う（絶対値で判定する）", () => {
+    expect(isDragStarted(-DRAG_START_THRESHOLD)).toBe(true);
+  });
+});
 
 describe("dropTargetFor", () => {
   it("120px 未満は戻す", () => {
