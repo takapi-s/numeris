@@ -36,9 +36,7 @@ export function isCardPlayable(
 function requirementOf(ability: AbilityDefinition | null): HandCardRequirement {
   const effects = ability?.onPlayEffects ?? [];
   if (effects.some((e) => e.type === "giveCardToTarget")) return "playerThenCard";
-  if (
-    effects.some((e) => e.type === "discardOwnCard" || e.type === "transformOwnCardAbility")
-  ) {
+  if (effects.some((e) => e.type === "discardOwnCard" || e.type === "transformOwnCardAbility")) {
     return "card";
   }
   return null;

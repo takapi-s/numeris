@@ -27,9 +27,10 @@ export async function loader(args: Route.LoaderArgs) {
     args.context.cloudflare.env,
   );
   const me = await playerService.ensurePlayerFromSession(args.request);
-  const activeDeck = me
-    ? await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId)
-    : null;
+  // デッキは固定だが、プレイヤー作成時の配布（ensureStarterDeck）は残す。
+  if (me) {
+    await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId);
+  }
 
   const roomRows = await dbClient
     .select({
@@ -62,7 +63,7 @@ export async function loader(args: Route.LoaderArgs) {
     players: playersByRoomId.get(r.id) ?? 0,
   }));
 
-  return { rooms: summaries, me, activeDeck };
+  return { rooms: summaries, me };
 }
 
 export async function action(args: Route.ActionArgs) {
@@ -106,7 +107,7 @@ function formatRoomStatus(status: RoomSummary["status"]) {
 }
 
 export default function IndexRoute({ loaderData }: Route.ComponentProps) {
-  const { rooms: roomList, me, activeDeck } = loaderData;
+  const { rooms: roomList, me } = loaderData;
 
   return (
     <PageShell>
@@ -122,12 +123,6 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
         </div>
 
         <nav className="flex items-center gap-2">
-          <Link
-            to={href("/decks")}
-            className="inline-flex items-center justify-center rounded-btn bg-table-pill px-3 py-2 text-sm font-medium text-table-ink border border-table-border backdrop-blur transition hover:bg-table-surface"
-          >
-            デッキ
-          </Link>
           <Link
             to={href("/player/setup")}
             className="inline-flex items-center justify-center rounded-btn bg-table-pill px-3 py-2 text-sm font-medium text-table-ink border border-table-border backdrop-blur transition hover:bg-table-surface"
@@ -173,11 +168,6 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
               <p className="mt-2 text-xs text-table-ink-muted">
                 参加可能なルームがなければ、作成して招待してください。
               </p>
-              {activeDeck ? (
-                <p className="mt-2 text-xs text-table-ink-muted">
-                  現在の使用デッキ: {activeDeck.name}
-                </p>
-              ) : null}
             </div>
           )}
         </div>

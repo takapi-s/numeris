@@ -21,10 +21,7 @@ export function OpponentSeat({
   selectable?: boolean;
   onSelect?: () => void;
 }) {
-  const size =
-    placement === "top"
-      ? { width: 268, height: 110 }
-      : { width: 194, height: 176 };
+  const size = placement === "top" ? { width: 268, height: 110 } : { width: 194, height: 176 };
 
   const ring = isTurn
     ? "border-2 border-table-accent"
@@ -51,10 +48,11 @@ export function OpponentSeat({
         ) : null}
         <p className="max-w-full truncate text-[16px] font-bold text-table-ink">{displayName}</p>
         <p className="text-[12px] font-medium text-table-ink-muted">手札 {handCount}枚</p>
-        <CardBackStack width={placement === "top" ? 40 : 54} height={placement === "top" ? 58 : 78} />
-        {isTurn ? (
-          <span className="text-[11px] font-medium text-table-accent">手番</span>
-        ) : null}
+        <CardBackStack
+          width={placement === "top" ? 40 : 54}
+          height={placement === "top" ? 58 : 78}
+        />
+        {isTurn ? <span className="text-[11px] font-medium text-table-accent">手番</span> : null}
       </div>
     </Tag>
   );

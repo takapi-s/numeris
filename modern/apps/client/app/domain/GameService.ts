@@ -1,11 +1,11 @@
 import { db } from "@packages/db/client.server";
 import {
   cardTemplates,
+  deckTemplateAbilities,
+  deckTemplateCards,
+  deckTemplates,
   gameEvents,
   games,
-  playerDeckAbilities,
-  playerDeckCards,
-  playerDecks,
   players,
   roomPlayers,
   rooms,
@@ -19,6 +19,9 @@ import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
 import { AbilityRepository } from "./repositories/AbilityRepository";
 import { roomIdentifierCondition } from "./roomLookup";
+
+/** 固定デッキのテンプレート slug。デッキ選択 UI は廃止し、全員この1種類で対戦する。 */
+export const FIXED_DECK_SLUG = "normal";
 
 function shuffle<T>(arr: T[]): T[] {
   for (let i = arr.length - 1; i > 0; i--) {
@@ -55,7 +58,6 @@ export class GameService {
         .limit(1);
       const room = roomRows[0];
       if (!room) throw new Response("Room not found", { status: 404 });
-      if (!room.selectedDeckId) throw new Response("Selected deck not found", { status: 400 });
 
       const roomPlayerRows = await tx
         .select({ playerId: roomPlayers.playerId, displayName: players.displayName })
@@ -77,24 +79,26 @@ export class GameService {
         traitEffects: (r.traitEffects as any) ?? null,
       }));
 
-      const selectedDeckRows = await tx
-        .select({ id: playerDecks.id })
-        .from(playerDecks)
-        .where(eq(playerDecks.id, room.selectedDeckId))
+      // デッキは固定。room の selectedDeckId には依存せず、常にノーマル固定テンプレートを使う。
+      const deckTemplateRows = await tx
+        .select({ id: deckTemplates.id })
+        .from(deckTemplates)
+        .where(eq(deckTemplates.slug, FIXED_DECK_SLUG))
         .limit(1);
-      const selectedDeck = selectedDeckRows[0];
-      if (!selectedDeck) throw new Response("Player deck not found", { status: 404 });
+      const deckTemplate = deckTemplateRows[0];
+      if (!deckTemplate) {
+        throw new Response("固定デッキ（normal）が投入されていません", { status: 500 });
+      }
 
       const deckCardRows = await tx
         .select({
-          cardTemplateId: playerDeckCards.cardTemplateId,
-          count: playerDeckCards.count,
+          count: deckTemplateCards.count,
           color: cardTemplates.color,
           number: cardTemplates.number,
         })
-        .from(playerDeckCards)
-        .innerJoin(cardTemplates, eq(cardTemplates.id, playerDeckCards.cardTemplateId))
-        .where(eq(playerDeckCards.playerDeckId, selectedDeck.id));
+        .from(deckTemplateCards)
+        .innerJoin(cardTemplates, eq(cardTemplates.id, deckTemplateCards.cardTemplateId))
+        .where(eq(deckTemplateCards.deckTemplateId, deckTemplate.id));
 
       let seq = 0;
       const deck: GameCard[] = [];
@@ -110,9 +114,9 @@ export class GameService {
       }
 
       const abilityCountRows = await tx
-        .select({ abilityName: playerDeckAbilities.abilityName, count: playerDeckAbilities.count })
-        .from(playerDeckAbilities)
-        .where(eq(playerDeckAbilities.playerDeckId, selectedDeck.id));
+        .select({ abilityName: deckTemplateAbilities.abilityName, count: deckTemplateAbilities.count })
+        .from(deckTemplateAbilities)
+        .where(eq(deckTemplateAbilities.deckTemplateId, deckTemplate.id));
 
       const abilityPool: string[] = [];
       for (const a of abilityCountRows) {
