@@ -21,8 +21,6 @@ type CardGeometry = {
   inner: string;
   /** 左上の角数字。 */
   cornerTop: { size: number; left: number; top: number };
-  /** 右下の角数字。 */
-  cornerBottom: { size: number; right: number; bottom: number };
   /** 中央の大きな数字。挿絵の領域を空けるため 48 -> 36。 */
   center: { size: number; left: number; top: number };
   /** 挿絵（面基準の座標）。 */
@@ -43,10 +41,9 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "11px",
     inner: "7px",
     cornerTop: { size: 17, left: 9, top: 3 },
-    cornerBottom: { size: 15, right: 8, bottom: 7 },
     center: { size: 36, left: 32, top: 24 },
     illust: { size: 44, left: 24, top: 64 },
-    ability: { size: 12, left: 8, bottom: 6, maxWidth: 64 },
+    ability: { size: 12, left: 8, bottom: 6, maxWidth: 76 },
   },
   discard: {
     width: 92,
@@ -55,10 +52,9 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 15, left: 8, top: 3 },
-    cornerBottom: { size: 13, right: 7, bottom: 6 },
     center: { size: 32, left: 28, top: 21 },
     illust: { size: 40, left: 21, top: 57 },
-    ability: { size: 11, left: 7, bottom: 5, maxWidth: 56 },
+    ability: { size: 11, left: 7, bottom: 5, maxWidth: 68 },
   },
   preview: {
     width: 62,
@@ -67,10 +63,9 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 11, left: 6, top: 2 },
-    cornerBottom: { size: 10, right: 5, bottom: 4 },
     center: { size: 22, left: 20, top: 12 },
     illust: { size: 26, left: 15, top: 38 },
-    ability: { size: 8, left: 5, bottom: 3, maxWidth: 40 },
+    ability: { size: 8, left: 5, bottom: 3, maxWidth: 46 },
   },
 };
 
@@ -135,17 +130,6 @@ export function PlayingCard({
           <span
             className="absolute font-bold leading-none text-table-ink"
             style={{ left: s.cornerTop.left, top: s.cornerTop.top, fontSize: s.cornerTop.size }}
-          >
-            {card.number}
-          </span>
-
-          <span
-            className="absolute font-bold leading-none text-table-ink"
-            style={{
-              right: s.cornerBottom.right,
-              bottom: s.cornerBottom.bottom,
-              fontSize: s.cornerBottom.size,
-            }}
           >
             {card.number}
           </span>
