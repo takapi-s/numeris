@@ -136,8 +136,8 @@ function seatPosition(index: number, total: number): { left: number; top: number
     { left: 680, top: 8 },
   ];
   if (index < 2) return tops[index] ?? null;
-  if (index === 2) return { left: 24, top: 238 };
-  return { left: 1120, top: 238 };
+  if (index === 2) return { left: 4, top: 238 };
+  return { left: 1140, top: 238 };
 }
 
 /**
@@ -170,6 +170,13 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const [showRules, setShowRules] = useState(false);
   const submit = useSubmit();
   const [drag, setDrag] = useState<{ id: string; lift: number } | null>(null);
+  const prevHandIds = useRef<string[]>([]);
+  const prevAbility = useRef<Record<string, string | null>>({});
+  const prevDiscardId = useRef<string | null>(null);
+  const [enteringIds, setEnteringIds] = useState<string[]>([]);
+  const [flippingIds, setFlippingIds] = useState<string[]>([]);
+  const [discardAnim, setDiscardAnim] = useState(false);
+  const [dealing, setDealing] = useState(false);
   // 掴んだ位置は再描画に使わないので ref に持つ（state にすると pointermove ごとに stale になる）。
   const dragStartRef = useRef<{ id: string; startY: number } | null>(null);
   // ドラッグとして処理した直後の click を 1 回だけ捨てる（選択のトグルと二重に走らせない）。
@@ -264,7 +271,36 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     };
   }, [room.id, refresh]);
 
-  // サーバー状態が返ってきたら楽観的更新を解除する（失敗時も元に戻る）。
+  // 差分検出: 新しいカード / 中身が変わったカード / 捨て札の入れ替わり。
+  useEffect(() => {
+    if (!state) return;
+    const mine = state.hands?.[me.playerId] ?? [];
+    const ids = mine.map((c) => c.id);
+    const prev = prevHandIds.current;
+    setEnteringIds(prev.length === 0 ? [] : ids.filter((id) => !prev.includes(id)));
+
+    const abilities: Record<string, string | null> = {};
+    for (const card of mine) abilities[card.id] = card.abilityName ?? null;
+    setFlippingIds(
+      Object.keys(abilities).filter(
+        (id) => prevAbility.current[id] !== undefined && prevAbility.current[id] !== abilities[id],
+      ),
+    );
+    prevAbility.current = abilities;
+    prevHandIds.current = ids;
+
+    const topId = (state.discardPile?.[0]?.id as string | undefined) ?? null;
+    setDiscardAnim(Boolean(prevDiscardId.current && topId && topId !== prevDiscardId.current));
+    prevDiscardId.current = topId;
+  }, [state, me.playerId]);
+
+  // 開始演出（山札シャッフル＋配布）を一度だけ。1.4秒で操作可能に戻す。
+  useEffect(() => {
+    if (!game) return;
+    setDealing(true);
+    const timer = window.setTimeout(() => setDealing(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [game?.id]);
   // 初回ロードだけ全画面スケルトンを出す。
   // 解除は navigation が idle に戻ってから。actionData の到着だけで解除すると
   // 再検証の loader 応答が届く前の 1 フレームだけ古い手札が出て、カードが戻って見える。
@@ -474,7 +510,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {/* 山札 */}
             {!deckEmpty ? (
               <div
-                className="absolute z-20"
+                className={`absolute z-20${dealing ? " anim-shuffle" : ""}`}
                 style={{ left: 493, top: 224 }}
                 data-testid="deck-stack"
               >
@@ -565,6 +601,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             >
               {discardTopView ? (
                 <PlayingCard
+                  className={discardAnim ? "anim-discard-enter" : undefined}
                   card={discardTopView}
                   size="discard"
                   abilityTitle={
@@ -688,6 +725,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           <div
             className="relative mt-1 h-[224px] w-full rounded-hand border border-table-border bg-table-panel"
             data-testid="hand-panel"
+          data-dealing={dealing ? "true" : undefined}
+          style={dealing ? { pointerEvents: "none", opacity: 1 } : undefined}
           >
             <p
               className="absolute text-[10px] font-bold tracking-[0.12em] text-table-ink-muted"
@@ -747,10 +786,21 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 return (
                   <div
                     key={h.card.id}
-                    className="absolute touch-none select-none"
+                    className={[
+                      "absolute touch-none select-none rounded-card-out",
+                      enteringIds.includes(h.card.id) ? "anim-card-enter" : "",
+                      flippingIds.includes(h.card.id) ? "anim-flip anim-glow" : "",
+                      dealing ? "anim-deal" : "",
+                      h.playable && result.canAct && !dealing
+                        ? "ring-2 ring-table-accent brightness-105"
+                        : "",
+                      dealing ? "ring-1 ring-table-border" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     style={{
                       left: 306 + i * 86,
-                      top: lifted ? 30 : 46,
+                      top: lifted ? 34 : 46,
                       transform: isDragging ? `translateY(${-drag.lift}px) scale(1.05)` : undefined,
                       zIndex: isDragging ? 60 : undefined,
                       transition: isDragging ? "none" : "transform 200ms cubic-bezier(.2,.8,.2,1)",
@@ -880,7 +930,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                     ? "相手を選んでください"
                     : needsCard && !targetCardId
                       ? "対象を選んでください"
-                      : "選んだカードを出す"
+                      : "カードを出す"
                   : "カードを選ぶ"}
               </button>
             </Form>

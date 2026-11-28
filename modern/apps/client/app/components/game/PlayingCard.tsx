@@ -79,6 +79,7 @@ export function PlayingCard({
   disabled = false,
   onClick,
   onDoubleClick,
+  className = "",
   testId,
 }: {
   card: GameCard;
@@ -90,6 +91,7 @@ export function PlayingCard({
   disabled?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
+  className?: string;
   testId?: string;
 }) {
   const [tipOpen, setTipOpen] = useState(false);
@@ -124,6 +126,7 @@ export function PlayingCard({
       onBlur={() => setTipOpen(false)}
       className={[
         "group relative block shrink-0 text-left transition",
+        className,
         "focus-visible:outline-[3px] focus-visible:outline-table-accent focus-visible:outline-offset-2",
         interactive && !disabled ? "cursor-pointer hover:brightness-105" : "",
         disabled ? "cursor-not-allowed opacity-60" : "",
