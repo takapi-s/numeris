@@ -69,3 +69,18 @@ export function destroySession(
 ) {
   return createStorage(env).destroySession(session);
 }
+
+/**
+ * 「セッションの参照先が消えた」ときに返す破棄用の Set-Cookie 値。
+ *
+ * destroySession だけだと `Expires=Thu, 01 Jan 1970` になる。Max-Age=0 も
+ * 明示しておき、古いブラウザでも確実に消す。Cookie を消す処理を
+ * ルートごとに書くと片方だけ残るので、必ずこの関数を通す。
+ */
+export async function expiredSessionCookie(
+  session: Awaited<ReturnType<typeof getSession>>,
+  env: SessionEnv | undefined,
+) {
+  const expired = await destroySession(session, env);
+  return `${expired}; Max-Age=0`;
+}

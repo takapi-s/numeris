@@ -26,7 +26,7 @@ export async function loader(args: Route.LoaderArgs) {
     new PlayerRepository(dbClient),
     args.context.cloudflare.env,
   );
-  const me = await playerService.ensurePlayerFromSession(args.request);
+  const me = await playerService.resolvePlayer(args.request);
   // デッキは固定だが、プレイヤー作成時の配布（ensureStarterDeck）は残す。
   if (me) {
     await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId);
