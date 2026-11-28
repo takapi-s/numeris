@@ -37,6 +37,16 @@ export function isRoomCode(value: string): boolean {
   return ROOM_CODE_PATTERN.test(value);
 }
 
+/**
+ * 入力されたルームコードを正規化する（trim → 大文字化 → 空白除去）。
+ *
+ * スマホの自動補完やコピペで前後に空白・小文字が混ざるため、
+ * 形式検証の前にここで揃える。全角スペース（U+3000）も `\s` に含まれる。
+ */
+export function normalizeRoomCode(value: string): string {
+  return value.trim().toUpperCase().replace(/\s+/g, "");
+}
+
 /** 既存の UUID（public_id）か。UUID の URL も引き続き受け付ける。 */
 export function isRoomIdUuid(value: string): boolean {
   return UUID_PATTERN.test(value);

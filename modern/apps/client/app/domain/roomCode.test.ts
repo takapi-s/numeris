@@ -5,6 +5,7 @@ import {
   generateRoomCode,
   isRoomCode,
   isRoomIdUuid,
+  normalizeRoomCode,
 } from "./roomCode";
 
 describe("roomCode", () => {
@@ -48,5 +49,21 @@ describe("roomCode", () => {
     const code = generateRoomCode();
     expect(isRoomCode(code)).toBe(true);
     expect(isRoomIdUuid(code)).toBe(false);
+  });
+
+  it("入力コードは trim → 大文字化 → 空白除去で正規化する", () => {
+    expect(normalizeRoomCode("4k7m29")).toBe("4K7M29");
+    expect(normalizeRoomCode("  4k7m29  ")).toBe("4K7M29");
+    expect(normalizeRoomCode("\t4k7 m29\n")).toBe("4K7M29"); // 途中の空白も落とす
+    expect(normalizeRoomCode("　4k7m29　")).toBe("4K7M29"); // 全角スペース
+    expect(normalizeRoomCode("4K7M29")).toBe("4K7M29");
+  });
+
+  it("正規化した結果をそのまま形式検証に通せる", () => {
+    expect(isRoomCode(normalizeRoomCode(" abcd23 "))).toBe(true);
+    // 使わない文字（0/O/1/I/L）は正規化しても弾かれる
+    expect(isRoomCode(normalizeRoomCode(" 0k7m29 "))).toBe(false);
+    expect(isRoomCode(normalizeRoomCode(""))).toBe(false);
+    expect(isRoomCode(normalizeRoomCode("   "))).toBe(false);
   });
 });

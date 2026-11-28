@@ -1,14 +1,19 @@
 import { db } from "@packages/db/client.server";
 import { roomPlayers, rooms } from "@packages/db/schemas";
 import { desc, inArray } from "drizzle-orm";
-import { Form, Link, href, redirect } from "react-router";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Form, Link, data, href, redirect, useRevalidator } from "react-router";
+import { Button } from "../components/ui/Button";
+import { Input } from "../components/ui/Input";
 import { PageShell } from "../components/ui/PageShell";
 import { DeckService } from "../domain/DeckService";
 import { PlayerService } from "../domain/PlayerService";
 import { RoomService } from "../domain/RoomService";
 import { DeckRepository } from "../domain/repositories/DeckRepository";
 import { PlayerRepository } from "../domain/repositories/PlayerRepository";
-import { RoomRepository } from "../domain/repositories/RoomRepository";
+import { MAX_ROOM_PLAYERS, RoomRepository } from "../domain/repositories/RoomRepository";
+import { ROOM_CODE_LENGTH, isRoomCode, normalizeRoomCode } from "../domain/roomCode";
+import { supabaseBrowser } from "../lib/supabase.client";
 import type { Route } from "./+types/index";
 
 type RoomSummary = {
@@ -73,17 +78,48 @@ export async function action(args: Route.ActionArgs) {
     args.context.cloudflare.env,
   );
   const me = await playerService.requirePlayer(args.request);
-  const activeDeck = await new DeckService(new DeckRepository(dbClient)).requireActiveDeck(
-    me.playerId,
-  );
-  const roomService = new RoomService(new RoomRepository(dbClient));
+  const roomRepository = new RoomRepository(dbClient);
+  const roomService = new RoomService(roomRepository);
 
   const formData = await args.request.formData();
   const intent = String(formData.get("intent") ?? "");
 
   if (intent === "create_room") {
+    const activeDeck = await new DeckService(new DeckRepository(dbClient)).requireActiveDeck(
+      me.playerId,
+    );
     const createdRoom = await roomService.createRoom(me.playerId, activeDeck.id);
     throw redirect(href("/rooms/:roomID", { roomID: String(createdRoom.code) }));
+  }
+
+  if (intent === "join_by_code") {
+    // 入力は trim → 大文字化 → 空白除去してから形式を見る（貼り付け・自動補完対策）。
+    const code = normalizeRoomCode(String(formData.get("code") ?? ""));
+    if (!isRoomCode(code)) {
+      return data({ joinError: "ルームコードは6文字で入力してください" }, { status: 400 });
+    }
+
+    const room = await roomRepository.getRoomByIdentifier(code);
+    if (!room) {
+      return data({ joinError: "そのコードのルームは見つかりません" }, { status: 400 });
+    }
+
+    const playerCount = await roomRepository.countRoomPlayers(room.id);
+    if (playerCount >= MAX_ROOM_PLAYERS) {
+      return data({ joinError: "このルームは満員です" }, { status: 400 });
+    }
+
+    try {
+      await roomService.joinRoomByPublicId(code, me.playerId);
+    } catch (error) {
+      // 参加時のドメイン 400（満員など）は画面を壊さず、インラインで理由を出す。
+      if (error instanceof Response && error.status === 400) {
+        return data({ joinError: await error.text() }, { status: 400 });
+      }
+      throw error;
+    }
+
+    throw redirect(href("/rooms/:roomID", { roomID: String(room.code ?? code) }));
   }
 
   throw new Response("Bad Request", { status: 400 });
@@ -106,8 +142,94 @@ function formatRoomStatus(status: RoomSummary["status"]) {
   }
 }
 
-export default function IndexRoute({ loaderData }: Route.ComponentProps) {
+export default function IndexRoute({ loaderData, actionData }: Route.ComponentProps) {
   const { rooms: roomList, me } = loaderData;
+  const revalidator = useRevalidator();
+
+  // ルームコード入力（小文字・空白は表示時点で落とし、常に大文字6文字に揃える）。
+  const [joinCode, setJoinCode] = useState("");
+  const joinError =
+    actionData && typeof actionData === "object" && "joinError" in actionData
+      ? String((actionData as { joinError: unknown }).joinError)
+      : null;
+
+  // Realtime の連続イベントを 150ms に丸める。revalidate 中の取りこぼしは pending で拾う。
+  const debounceRef = useRef<number | null>(null);
+  const pendingRef = useRef(false);
+  const refresh = useCallback(() => {
+    if (debounceRef.current !== null) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
+      pendingRef.current = true;
+      if (revalidator.state === "idle") {
+        pendingRef.current = false;
+        revalidator.revalidate();
+      }
+    }, 150);
+  }, [revalidator]);
+
+  useEffect(() => {
+    if (revalidator.state === "idle" && pendingRef.current) {
+      pendingRef.current = false;
+      revalidator.revalidate();
+    }
+  }, [revalidator.state, revalidator]);
+
+  // 一覧は loader の値をそのまま使い、Realtime は「再取得のきっかけ」だけに使う。
+  // チャンネルが張れない環境では 3 秒ポーリングに切り替える（/rooms/:code と同じ方針）。
+  useEffect(() => {
+    let channel: ReturnType<ReturnType<typeof supabaseBrowser>["channel"]> | null = null;
+    let pollTimer: number | null = null;
+    let stopped = false;
+
+    const startPolling = () => {
+      if (stopped || pollTimer !== null) return;
+      pollTimer = window.setInterval(refresh, 3000);
+    };
+    const stopPolling = () => {
+      if (pollTimer === null) return;
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    };
+
+    try {
+      const supabase = supabaseBrowser();
+      channel = supabase
+        .channel("lobby:rooms")
+        .on("postgres_changes", { event: "*", schema: "public", table: "rooms" }, () => refresh())
+        .on("postgres_changes", { event: "*", schema: "public", table: "room_players" }, () =>
+          refresh(),
+        )
+        .subscribe((status) => {
+          if (status === "SUBSCRIBED") {
+            stopPolling();
+            return;
+          }
+          if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            startPolling();
+          }
+        });
+    } catch {
+      // env 未設定など（ローカルで Supabase が無い場合）はポーリングで代替する。
+      startPolling();
+    }
+
+    return () => {
+      stopped = true;
+      stopPolling();
+      channel?.unsubscribe();
+    };
+  }, [refresh]);
+
+  // デバウンス中のタイマーもアンマウントで確実に落とす。
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+        debounceRef.current = null;
+      }
+    };
+  }, []);
 
   return (
     <PageShell>
@@ -170,6 +292,49 @@ export default function IndexRoute({ loaderData }: Route.ComponentProps) {
               </p>
             </div>
           )}
+
+          <div className="mt-5 border-t border-table-border pt-4">
+            <Form method="post" action="?index" className="space-y-2">
+              <input type="hidden" name="intent" value="join_by_code" />
+              <label htmlFor="room-code" className="block text-xs font-medium text-table-ink-muted">
+                ルームコードで参加（6文字）
+              </label>
+              <div className="flex items-stretch gap-2">
+                <Input
+                  id="room-code"
+                  name="code"
+                  value={joinCode}
+                  onChange={(event) =>
+                    setJoinCode(
+                      event.target.value
+                        .toUpperCase()
+                        .replace(/\s+/g, "")
+                        .slice(0, ROOM_CODE_LENGTH),
+                    )
+                  }
+                  placeholder="例: ABC234"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  className="font-mono uppercase tracking-[0.3em] placeholder:tracking-normal"
+                  aria-invalid={joinError ? true : undefined}
+                  aria-describedby={joinError ? "room-code-error" : undefined}
+                />
+                <Button variant="secondary" type="submit" className="shrink-0 px-4">
+                  参加
+                </Button>
+              </div>
+              {joinError ? (
+                <p
+                  id="room-code-error"
+                  role="alert"
+                  className="text-xs font-medium text-table-accent"
+                >
+                  {joinError}
+                </p>
+              ) : null}
+            </Form>
+          </div>
         </div>
 
         <div className="lg:col-span-2 rounded-panel bg-table-pill border border-table-border backdrop-blur">
