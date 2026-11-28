@@ -425,7 +425,16 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           {/* 捨て札 92×132 */}
           <div className="absolute z-20" style={{ left: 661, top: 112 }} data-testid="discard-pile">
             {table.discardTop ? (
-              <PlayingCard card={table.discardTop} size="discard" testId="discard-top" />
+              <PlayingCard
+                card={table.discardTop}
+                size="discard"
+                abilityTitle={
+                  table.discardTop.abilityName
+                    ? (abilitiesByName.get(table.discardTop.abilityName)?.title ?? null)
+                    : null
+                }
+                testId="discard-top"
+              />
             ) : (
               <div
                 className="flex items-center justify-center rounded-card-out border border-dashed border-table-border text-[11px] text-table-ink-muted"
@@ -505,7 +514,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           {/* 出そうとしているカード */}
           {selected ? (
             <div className="absolute z-10" style={{ left: 27, top: 132 }}>
-              <PlayingCard card={selected.card} size="preview" />
+              <PlayingCard card={selected.card} size="preview" abilityTitle={selected.abilityTitle} />
               <p className="mt-1 w-[62px] text-center text-[9px] leading-tight text-table-ink-muted">
                 出そうとしているカード
               </p>
@@ -561,6 +570,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               >
                 <PlayingCard
                   card={h.card}
+                  abilityTitle={h.abilityTitle}
                   selected={selectedCardId === h.card.id || targetCardId === h.card.id}
                   disabled={
                     !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)

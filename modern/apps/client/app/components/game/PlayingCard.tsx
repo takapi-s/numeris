@@ -1,8 +1,5 @@
 import type { GameCard } from "../../game/domain/GameState";
 
-/** 重ね札の層。key に index を使わないための固定配列。 */
-const STACK_LAYERS = ["back-0", "back-1", "back-2", "back-3"];
-
 const COLOR_VAR: Record<string, string> = {
   red: "var(--color-card-red)",
   green: "var(--color-card-green)",
@@ -10,54 +7,74 @@ const COLOR_VAR: Record<string, string> = {
   yellow: "var(--color-card-yellow)",
 };
 
+/** 重ね札の層。key に index を使わないための固定配列。 */
+const STACK_LAYERS = ["back-0", "back-1", "back-2", "back-3"];
+
 export type PlayingCardSize = "hand" | "discard" | "preview";
 
-const SIZES: Record<
-  PlayingCardSize,
-  {
-    width: number;
-    height: number;
-    pad: number;
-    outer: string;
-    inner: string;
-    corner: string;
-    center: string;
-  }
-> = {
-  // 手札 102×146 r11（内側 92×136 r7）
+type CardGeometry = {
+  width: number;
+  height: number;
+  pad: number;
+  outer: string;
+  inner: string;
+  /** 左上の角数字。 */
+  cornerTop: { size: number; left: number; top: number };
+  /** 右下の角数字。 */
+  cornerBottom: { size: number; right: number; bottom: number };
+  /** 中央の大きな数字。挿絵の領域を空けるため 48 -> 36。 */
+  center: { size: number; left: number; top: number };
+  /** 挿絵（面基準の座標）。 */
+  illust: { size: number; left: number; top: number };
+  /** 効果名。 */
+  ability: { size: number; left: number; bottom: number; maxWidth: number };
+};
+
+/**
+ * カードの実寸（Figma 案②）。
+ * 手札 102×146 が正で、捨て札・プレビューは同じ比率で縮小した値。
+ */
+const SIZES: Record<PlayingCardSize, CardGeometry> = {
   hand: {
     width: 102,
     height: 146,
     pad: 5,
     outer: "11px",
     inner: "7px",
-    corner: "17px",
-    center: "48px",
+    cornerTop: { size: 17, left: 9, top: 3 },
+    cornerBottom: { size: 15, right: 8, bottom: 7 },
+    center: { size: 36, left: 32, top: 24 },
+    illust: { size: 44, left: 24, top: 64 },
+    ability: { size: 12, left: 8, bottom: 6, maxWidth: 64 },
   },
-  // 捨て札 92×132 r10（内側 82×122 r7）
   discard: {
     width: 92,
     height: 132,
     pad: 5,
     outer: "10px",
     inner: "7px",
-    corner: "15px",
-    center: "40px",
+    cornerTop: { size: 15, left: 8, top: 3 },
+    cornerBottom: { size: 13, right: 7, bottom: 6 },
+    center: { size: 32, left: 28, top: 21 },
+    illust: { size: 40, left: 21, top: 57 },
+    ability: { size: 11, left: 7, bottom: 5, maxWidth: 56 },
   },
-  // 出そうとしているカード 62×88
   preview: {
     width: 62,
     height: 88,
     pad: 3,
     outer: "10px",
     inner: "7px",
-    corner: "11px",
-    center: "26px",
+    cornerTop: { size: 11, left: 6, top: 2 },
+    cornerBottom: { size: 10, right: 5, bottom: 4 },
+    center: { size: 22, left: 20, top: 12 },
+    illust: { size: 26, left: 15, top: 38 },
+    ability: { size: 8, left: 5, bottom: 3, maxWidth: 40 },
   },
 };
 
 /**
- * カード1枚。Figma §3 の寸法をそのまま使う。
+ * カード1枚。Figma 案②の寸法をそのまま使う。
  * 色は CSS 変数（トークン）だけを参照し、Hex は書かない。
  */
 export function PlayingCard({
@@ -81,6 +98,7 @@ export function PlayingCard({
   const face = COLOR_VAR[card.color] ?? "var(--color-table-seat)";
   const interactive = typeof onClick === "function";
   const Tag = interactive ? "button" : "div";
+  const illustration = card.abilityName ? `/illust/${card.abilityName}.png` : null;
 
   return (
     <Tag
@@ -99,34 +117,56 @@ export function PlayingCard({
         style={{ background: "var(--color-table-ink)", borderRadius: s.outer, padding: s.pad }}
       >
         <div
-          className="relative flex h-full w-full items-center justify-center overflow-hidden"
+          className="relative h-full w-full overflow-hidden"
           style={{ background: face, borderRadius: s.inner }}
         >
           <span
             className="absolute font-bold leading-none text-table-ink"
-            style={{
-              top: size === "preview" ? 4 : 7,
-              left: size === "preview" ? 5 : 8,
-              fontSize: s.corner,
-            }}
+            style={{ left: s.cornerTop.left, top: s.cornerTop.top, fontSize: s.cornerTop.size }}
           >
             {card.number}
           </span>
+
           <span
             className="absolute font-bold leading-none text-table-ink"
             style={{
-              bottom: size === "preview" ? 4 : 7,
-              right: size === "preview" ? 5 : 8,
-              fontSize: s.corner,
+              right: s.cornerBottom.right,
+              bottom: s.cornerBottom.bottom,
+              fontSize: s.cornerBottom.size,
             }}
           >
             {card.number}
           </span>
-          <span className="font-bold leading-none text-table-ink" style={{ fontSize: s.center }}>
+
+          <span
+            className="absolute font-bold leading-[1] text-table-ink"
+            style={{ left: s.center.left, top: s.center.top, fontSize: s.center.size }}
+          >
             {card.number}
           </span>
-          {abilityTitle && size !== "preview" ? (
-            <span className="absolute inset-x-0 bottom-1.5 truncate px-1 text-center text-[10px] font-medium text-table-ink">
+
+          {illustration ? (
+            <img
+              src={illustration}
+              width={s.illust.size}
+              height={s.illust.size}
+              alt=""
+              aria-hidden="true"
+              className="absolute select-none"
+              style={{ left: s.illust.left, top: s.illust.top }}
+            />
+          ) : null}
+
+          {abilityTitle ? (
+            <span
+              className="absolute truncate font-bold leading-tight text-table-ink"
+              style={{
+                left: s.ability.left,
+                bottom: s.ability.bottom,
+                maxWidth: s.ability.maxWidth,
+                fontSize: s.ability.size,
+              }}
+            >
               {abilityTitle}
             </span>
           ) : null}
