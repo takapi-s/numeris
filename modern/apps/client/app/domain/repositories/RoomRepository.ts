@@ -1,8 +1,11 @@
-import { roomPlayers, rooms } from "@packages/db/schemas";
+import { players, roomPlayers, rooms } from "@packages/db/schemas";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { generateRoomCode } from "../roomCode";
 import { roomIdentifierCondition } from "../roomLookup";
 import type { DrizzleDB } from "../types";
+
+/** 1 ルームの定員。Figma の 5 人対戦に合わせる。 */
+export const MAX_ROOM_PLAYERS = 5;
 
 /** コード衝突時の最大試行回数。31^6 通りあるので実質 1 回で決まる。 */
 const MAX_CODE_ATTEMPTS = 5;
@@ -91,10 +94,21 @@ export class RoomRepository {
         playerId: roomPlayers.playerId,
         isOwner: roomPlayers.isOwner,
         joinedAt: roomPlayers.joinedAt,
+        displayName: players.displayName,
       })
       .from(roomPlayers)
+      .innerJoin(players, eq(players.id, roomPlayers.playerId))
       .where(eq(roomPlayers.roomId, roomId))
       .orderBy(asc(roomPlayers.joinedAt));
+  }
+
+  /** 部屋の参加人数。定員チェックに使う。 */
+  async countRoomPlayers(roomId: number) {
+    const rows = await this.db
+      .select({ playerId: roomPlayers.playerId })
+      .from(roomPlayers)
+      .where(eq(roomPlayers.roomId, roomId));
+    return rows.length;
   }
 
   async countPlayersByRoomIds(roomIds: number[]) {
@@ -109,6 +123,18 @@ export class RoomRepository {
   }
 
   async joinRoom(roomId: number, playerId: string, isOwner: boolean) {
+    // 定員（MAX_ROOM_PLAYERS）を超える参加は 400 で断る。既に参加済みなら素通り。
+    const existing = await this.db
+      .select({ playerId: roomPlayers.playerId })
+      .from(roomPlayers)
+      .where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)))
+      .limit(1);
+    if (!existing[0]) {
+      const count = await this.countRoomPlayers(roomId);
+      if (count >= MAX_ROOM_PLAYERS) {
+        throw new Response(`このルームは満員です（上限 ${MAX_ROOM_PLAYERS} 人）`, { status: 400 });
+      }
+    }
     await this.db.insert(roomPlayers).values({ roomId, playerId, isOwner }).onConflictDoNothing();
   }
 

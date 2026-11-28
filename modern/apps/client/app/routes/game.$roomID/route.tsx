@@ -3,8 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Form, Link, data, href, useNavigation, useRevalidator } from "react-router";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
-import { ResultPanel } from "../../components/game/ResultPanel";
 import { PlayingCard } from "../../components/game/PlayingCard";
+import { ResultPanel } from "../../components/game/ResultPanel";
 import { Pill } from "../../components/ui/Pill";
 import { GameService } from "../../domain/GameService";
 import { PlayerService } from "../../domain/PlayerService";
@@ -48,13 +48,13 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   const { room, game } = await gameService.getGameByRoomPublicId(roomPublicId);
 
   // 手札の「出せる/出せない」を押す前に見せるため、アビリティ定義も画面へ渡す。
-  const abilityRows = await new AbilityRepository(dbClient as any).listAll();
-  const abilities: AbilityDefinition[] = abilityRows.map((r: any) => ({
+  const abilityRows = await new AbilityRepository(dbClient as never).listAll();
+  const abilities: AbilityDefinition[] = abilityRows.map((r) => ({
     name: r.name,
     title: r.title,
-    canPlayRule: (r.canPlayRule as any) ?? null,
-    onPlayEffects: (r.onPlayEffects as any) ?? null,
-    traitEffects: (r.traitEffects as any) ?? null,
+    canPlayRule: (r.canPlayRule as AbilityDefinition["canPlayRule"]) ?? null,
+    onPlayEffects: (r.onPlayEffects as AbilityDefinition["onPlayEffects"]) ?? null,
+    traitEffects: (r.traitEffects as AbilityDefinition["traitEffects"]) ?? null,
   }));
 
   return {
@@ -138,6 +138,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [targetPlayerId, setTargetPlayerId] = useState<string | null>(null);
+  const [targetCardId, setTargetCardId] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
 
   const actionError =
@@ -154,6 +155,24 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   );
 
   const selected = hand.find((h) => h.card.id === selectedCardId) ?? null;
+  const requirement = selected?.requirement ?? null;
+  // giveCard は「相手 → カード」の2ステップ。それ以外の対象選択は1ステップ。
+  const needsPlayer = requirement === "playerThenCard" && !targetPlayerId;
+  const needsCard =
+    requirement === "card" || (requirement === "playerThenCard" && Boolean(targetPlayerId));
+  const stepLabel =
+    requirement === "playerThenCard"
+      ? targetPlayerId
+        ? "2 / 2"
+        : "1 / 2"
+      : requirement === "card"
+        ? "1 / 1"
+        : null;
+  const readyToPlay =
+    Boolean(selected?.playable) &&
+    result.canAct &&
+    (!requirement ||
+      (requirement === "card" ? Boolean(targetCardId) : Boolean(targetPlayerId && targetCardId)));
   const opponents = table.opponents;
   const playerCount = state?.players?.length ?? 1;
 
@@ -181,6 +200,18 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       channel?.unsubscribe();
     };
   }, [room.id, refresh]);
+
+  // Esc はキャンセル。2ステップ目の Esc は相手選択に戻る（選択は破棄しない）。
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (targetCardId) setTargetCardId(null);
+      else if (targetPlayerId) setTargetPlayerId(null);
+      else if (selectedCardId) setSelectedCardId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [targetCardId, targetPlayerId, selectedCardId]);
 
   const deckEmpty = table.deckCount === 0;
   const discardEmpty = table.discardCount === 0;
@@ -282,6 +313,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                   handCount={o.handCount}
                   isTurn={o.playerId === table.currentTurnPlayerId}
                   placement={i < 2 ? "top" : "side"}
+                  selectable={needsPlayer && result.canAct}
+                  onSelect={() => setTargetPlayerId(o.playerId)}
                 />
               </div>
             );
@@ -459,7 +492,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           >
             YOUR HAND
           </p>
-          <p className="absolute text-[17px] font-bold text-table-ink" style={{ left: 28, top: 46 }}>
+          <p
+            className="absolute text-[17px] font-bold text-table-ink"
+            style={{ left: 28, top: 46 }}
+          >
             {me.displayName}
           </p>
           <p className="absolute text-[13px] text-table-ink-muted" style={{ left: 28, top: 80 }}>
@@ -476,6 +512,45 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </div>
           ) : null}
 
+          {/* 対象選択のステップ表示（1/2・2/2）とキャンセル */}
+          {stepLabel && result.canAct ? (
+            <div
+              className="absolute z-30 flex items-center gap-2"
+              style={{ left: 306, top: 10 }}
+              data-testid="target-step"
+            >
+              <span className="inline-flex h-[22px] w-[96px] items-center justify-center rounded-btn border border-table-accent text-[10px] font-bold text-table-accent">
+                {stepLabel}
+              </span>
+              <span className="text-[11px] text-table-ink-muted">
+                {needsPlayer ? "渡す相手を選ぶ" : "対象のカードを選ぶ"}
+              </span>
+              {targetPlayerId ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTargetPlayerId(null);
+                    setTargetCardId(null);
+                  }}
+                  className="h-[22px] rounded-btn border border-table-border px-2 text-[11px] text-table-ink hover:bg-table-pill"
+                >
+                  ← 相手を選び直す
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCardId(null);
+                  setTargetPlayerId(null);
+                  setTargetCardId(null);
+                }}
+                className="h-[22px] rounded-btn border border-table-border px-2 text-[11px] text-table-ink-muted hover:bg-table-pill"
+              >
+                キャンセル
+              </button>
+            </div>
+          ) : null}
+
           {/* 手札カード x=306+86n（選択中は持ち上げ） */}
           <div className="absolute inset-0">
             {hand.map((h, i) => (
@@ -486,12 +561,21 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               >
                 <PlayingCard
                   card={h.card}
-                  selected={selectedCardId === h.card.id}
-                  disabled={!h.playable || !result.canAct}
+                  selected={selectedCardId === h.card.id || targetCardId === h.card.id}
+                  disabled={
+                    !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
+                  }
                   onClick={() => {
-                    if (!h.playable || !result.canAct) return;
+                    if (!result.canAct) return;
+                    if (needsCard) {
+                      if (h.card.id === selectedCardId) return;
+                      setTargetCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                      return;
+                    }
+                    if (!h.playable) return;
                     setSelectedCardId((cur) => (cur === h.card.id ? null : h.card.id));
                     setTargetPlayerId(null);
+                    setTargetCardId(null);
                   }}
                   testId="hand-card"
                 />
@@ -503,15 +587,21 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           <Form method="post" className="absolute z-20" style={{ left: 1078, top: 58 }}>
             <input type="hidden" name="intent" value="play" />
             <input type="hidden" name="cardId" value={selectedCardId ?? ""} />
-            <input type="hidden" name="targetCardId" value="" />
+            <input type="hidden" name="targetCardId" value={targetCardId ?? ""} />
             <input type="hidden" name="targetPlayerId" value={targetPlayerId ?? ""} />
             <button
               type="submit"
-              disabled={!selected || !selected.playable || !result.canAct}
+              disabled={!readyToPlay}
               data-testid="play-button"
               className="h-[56px] w-[238px] rounded-cta bg-table-accent text-[15px] font-bold text-table-accent-ink hover:brightness-105 disabled:cursor-not-allowed disabled:bg-table-sunken disabled:text-table-ink-muted"
             >
-              {selected ? "選んだカードを出す" : "カードを選ぶ"}
+              {selected
+                ? needsPlayer
+                  ? "相手を選んでください"
+                  : needsCard && !targetCardId
+                    ? "対象を選んでください"
+                    : "選んだカードを出す"
+                : "カードを選ぶ"}
             </button>
           </Form>
 
@@ -531,9 +621,15 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             style={{ left: 1080, top: 170, width: 238 }}
           >
             {selected
-              ? `${selected.abilityTitle ?? "効果なし"} — ${
-                  selected.reason ?? selected.targetHint ?? "そのまま出せます"
-                }`
+              ? needsPlayer
+                ? `${selected.abilityTitle ?? "効果"} — 渡す相手を選んでください（Esc で戻る）`
+                : needsCard
+                  ? targetCardId
+                    ? `${selected.abilityTitle ?? "効果"} — 選んだカードを確定できます`
+                    : `${selected.abilityTitle ?? "効果"} — 対象のカードを選んでください`
+                  : `${selected.abilityTitle ?? "効果なし"} — ${
+                      selected.reason ?? selected.targetHint ?? "そのまま出せます"
+                    }`
               : "カードを選ぶと、ここに出せるかどうかが出ます。"}
           </p>
         </div>

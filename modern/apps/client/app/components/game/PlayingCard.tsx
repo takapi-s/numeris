@@ -1,5 +1,8 @@
 import type { GameCard } from "../../game/domain/GameState";
 
+/** 重ね札の層。key に index を使わないための固定配列。 */
+const STACK_LAYERS = ["back-0", "back-1", "back-2", "back-3"];
+
 const COLOR_VAR: Record<string, string> = {
   red: "var(--color-card-red)",
   green: "var(--color-card-green)",
@@ -11,7 +14,15 @@ export type PlayingCardSize = "hand" | "discard" | "preview";
 
 const SIZES: Record<
   PlayingCardSize,
-  { width: number; height: number; pad: number; outer: string; inner: string; corner: string; center: string }
+  {
+    width: number;
+    height: number;
+    pad: number;
+    outer: string;
+    inner: string;
+    corner: string;
+    center: string;
+  }
 > = {
   // 手札 102×146 r11（内側 92×136 r7）
   hand: {
@@ -93,13 +104,21 @@ export function PlayingCard({
         >
           <span
             className="absolute font-bold leading-none text-table-ink"
-            style={{ top: size === "preview" ? 4 : 7, left: size === "preview" ? 5 : 8, fontSize: s.corner }}
+            style={{
+              top: size === "preview" ? 4 : 7,
+              left: size === "preview" ? 5 : 8,
+              fontSize: s.corner,
+            }}
           >
             {card.number}
           </span>
           <span
             className="absolute font-bold leading-none text-table-ink"
-            style={{ bottom: size === "preview" ? 4 : 7, right: size === "preview" ? 5 : 8, fontSize: s.corner }}
+            style={{
+              bottom: size === "preview" ? 4 : 7,
+              right: size === "preview" ? 5 : 8,
+              fontSize: s.corner,
+            }}
           >
             {card.number}
           </span>
@@ -134,9 +153,9 @@ export function CardBackStack({
 }) {
   return (
     <div className="relative" style={{ width, height }}>
-      {Array.from({ length: count }).map((_, i) => (
+      {STACK_LAYERS.slice(0, count).map((layer, i) => (
         <div
-          key={i}
+          key={layer}
           className="absolute flex items-center justify-center"
           style={{
             width,
