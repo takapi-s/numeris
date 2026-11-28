@@ -1,6 +1,6 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect } from "react";
-import { Form, Link, href, redirect, useRevalidator } from "react-router";
+import { Form, Link, href, redirect, useNavigate, useRevalidator } from "react-router";
 import { InviteCard } from "../../components/game/InviteCard";
 
 /** 5 席ぶんの固定スロット（key に index を使わない）。 */
@@ -125,6 +125,11 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
           { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${room.id}` },
           () => refresh(),
         )
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "rooms", filter: `id=eq.${room.id}` },
+          () => refresh(),
+        )
         .subscribe();
     } catch {
       // env 未設定など（ローカルで Supabase が無い場合）
@@ -133,6 +138,38 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
       channel?.unsubscribe();
     };
   }, [room.id, refresh]);
+
+  // 参加者が揃ってオーナーが開始したら、待機中の全員をゲーム画面へ移す。
+  // Realtime（rooms.status）を主、3秒ポーリングを保険にする。
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (room.status === "in_game") {
+      navigate(href("/game/:roomID", { roomID: room.code }));
+    }
+  }, [room.status, room.code, navigate]);
+
+  useEffect(() => {
+    if (room.status === "in_game") return;
+    let cancelled = false;
+
+    const check = async () => {
+      try {
+        const supabase = supabaseBrowser();
+        const { data } = await supabase.from("rooms").select("status").eq("id", room.id).limit(1);
+        if (cancelled) return;
+        const rows = (data ?? []) as Array<{ status?: string }>;
+        if (rows[0]?.status === "in_game") refresh();
+      } catch {
+        // env 未設定など
+      }
+    };
+
+    const timer = window.setInterval(check, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [room.status, room.id, refresh]);
 
   const displayPlayers = players;
 

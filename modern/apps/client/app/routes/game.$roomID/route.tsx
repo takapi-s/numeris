@@ -136,10 +136,28 @@ function seatPosition(index: number, total: number): { left: number; top: number
   return { left: 1120, top: 194 };
 }
 
+/**
+ * 1440×900 のステージを viewport に等比で収める。
+ * 絶対座標のレイアウトをそのまま使い、レターボックスで余白を出す。
+ */
+function useStageScale() {
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const update = () => {
+      setScale(Math.min(window.innerWidth / 1440, window.innerHeight / 900));
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return scale;
+}
+
 export default function GameRoute({ loaderData, actionData }: Route.ComponentProps) {
   const { room, game, me, abilities } = loaderData;
   const revalidator = useRevalidator();
   const navigation = useNavigation();
+  const stageScale = useStageScale();
   const state = game?.state ?? null;
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
@@ -249,7 +267,16 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   })();
 
   return (
-    <div className="min-h-dvh bg-table-bg text-table-ink">
+    <div className="flex h-dvh w-full items-center justify-center overflow-hidden bg-table-bg text-table-ink">
+      <div
+        className="relative shrink-0 bg-table-bg"
+        style={{
+          width: 1440,
+          height: 900,
+          transform: `scale(${stageScale})`,
+          transformOrigin: "center center",
+        }}
+      >
       <header className="mx-auto flex h-[88px] w-full max-w-[1440px] items-center px-12">
         <div className="flex items-baseline gap-4">
           <span className="text-[23px] font-bold leading-none text-table-accent">TABLE</span>
@@ -659,7 +686,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
       {actionError ? (
         <div
-          className="mx-auto mt-4 flex w-full max-w-[1440px] items-center gap-3 px-12"
+          className="absolute left-1/2 top-[96px] z-40 flex -translate-x-1/2 items-center gap-3 rounded-btn border border-table-border bg-table-panel px-4 py-2"
           role="alert"
           data-testid="game-error"
         >
@@ -671,8 +698,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       ) : null}
 
       {showRules ? (
-        <div className="mx-auto mt-4 w-full max-w-[1440px] px-12">
-          <div className="rounded-panel border border-table-border bg-table-panel p-6 text-[13px] leading-relaxed text-table-ink">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-table-bg/80 p-12">
+          <div className="max-h-full w-[960px] overflow-y-auto rounded-panel border border-table-border bg-table-panel p-6 text-[13px] leading-relaxed text-table-ink">
             <p className="font-bold text-table-accent">ルール（要点）</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-table-ink-muted">
               <li>場の色か数字が同じカードを出せます。場が空なら何でも出せます。</li>
@@ -736,7 +763,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       ) : null}
 
       {!game ? (
-        <div className="mx-auto mt-4 w-full max-w-[1440px] px-12">
+        <div className="absolute bottom-[26px] left-1/2 z-40 -translate-x-1/2">
           <Form method="post">
             <input type="hidden" name="intent" value="start" />
             <button
@@ -749,7 +776,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         </div>
       ) : null}
 
-      <div className="h-8" />
+      </div>
     </div>
   );
 }
