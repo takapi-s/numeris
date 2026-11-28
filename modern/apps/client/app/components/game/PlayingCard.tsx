@@ -78,6 +78,7 @@ export function PlayingCard({
   selected = false,
   disabled = false,
   onClick,
+  onDoubleClick,
   testId,
 }: {
   card: GameCard;
@@ -88,6 +89,7 @@ export function PlayingCard({
   selected?: boolean;
   disabled?: boolean;
   onClick?: () => void;
+  onDoubleClick?: () => void;
   testId?: string;
 }) {
   const [tipOpen, setTipOpen] = useState(false);
@@ -100,7 +102,11 @@ export function PlayingCard({
 
   return (
     <Tag
-      {...(interactive ? { type: "button" as const, onClick, disabled } : {})}
+      {...(interactive
+        ? { type: "button" as const, onClick, onDoubleClick, disabled }
+        : onDoubleClick
+          ? { onDoubleClick }
+          : {})}
       data-testid={testId}
       aria-pressed={interactive ? selected : undefined}
       aria-describedby={description ? tipId : undefined}

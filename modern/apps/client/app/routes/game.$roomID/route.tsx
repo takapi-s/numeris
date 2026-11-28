@@ -1,6 +1,6 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Form, Link, data, href, useNavigation, useRevalidator } from "react-router";
+import { Form, Link, data, href, useNavigation, useRevalidator, useSubmit } from "react-router";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
 import { PlayingCard } from "../../components/game/PlayingCard";
@@ -17,9 +17,10 @@ import {
   abilityDescription,
   abilityTextOf,
 } from "../../game/abilities/abilityText";
-import type { GameState } from "../../game/domain/GameState";
+import type { GameCard, GameState } from "../../game/domain/GameState";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
+import { dropTargetFor, isOverDropZone } from "../../game/domain/dragPlay";
 import { describeHand } from "../../game/domain/handView";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
@@ -126,14 +127,14 @@ export async function action(args: Route.ActionArgs) {
 
 /** 相手席の配置（2人=上1 / 3人=上2 / 4人=上2+左右1 / 5人=上2+左右2）。 */
 function seatPosition(index: number, total: number): { left: number; top: number } | null {
-  if (total === 1) return { left: 538, top: 0 };
+  if (total === 1) return { left: 538, top: 44 };
   const tops = [
-    { left: 396, top: 0 },
-    { left: 680, top: 0 },
+    { left: 396, top: 44 },
+    { left: 680, top: 44 },
   ];
   if (index < 2) return tops[index] ?? null;
-  if (index === 2) return { left: 24, top: 194 };
-  return { left: 1120, top: 194 };
+  if (index === 2) return { left: 24, top: 238 };
+  return { left: 1120, top: 238 };
 }
 
 /**
@@ -164,6 +165,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const [targetPlayerId, setTargetPlayerId] = useState<string | null>(null);
   const [targetCardId, setTargetCardId] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
+  const submit = useSubmit();
+  const [drag, setDrag] = useState<{ id: string; startY: number; lift: number } | null>(null);
+  const [optimistic, setOptimistic] = useState<{ removedId: string; top: GameCard } | null>(null);
+  const [everLoaded, setEverLoaded] = useState(Boolean(game));
 
   const actionError =
     actionData && typeof actionData === "object" && "error" in actionData
@@ -178,7 +183,24 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     [state, me.playerId, abilitiesByName],
   );
 
+  const handView = optimistic ? hand.filter((h) => h.card.id !== optimistic.removedId) : hand;
+  const discardTopView = optimistic ? optimistic.top : table.discardTop;
   const selected = hand.find((h) => h.card.id === selectedCardId) ?? null;
+
+  /** カードを出す（ドラッグのドロップ・ダブルクリック・Enter）。対象選択が必要なら2段目へ。 */
+  const playCard = (card: (typeof hand)[number]) => {
+    if (!card.playable || !result.canAct) return;
+    if (card.requirement) {
+      setSelectedCardId(card.card.id);
+      setTargetPlayerId(null);
+      setTargetCardId(null);
+      return;
+    }
+    setOptimistic({ removedId: card.card.id, top: card.card });
+    submit({ intent: "play", cardId: card.card.id, targetCardId: "", targetPlayerId: "" }, {
+      method: "post",
+    });
+  };
   const requirement = selected?.requirement ?? null;
   // giveCard は「相手 → カード」の2ステップ。それ以外の対象選択は1ステップ。
   const needsPlayer = requirement === "playerThenCard" && !targetPlayerId;
@@ -225,17 +247,26 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     };
   }, [room.id, refresh]);
 
+  // サーバー状態が返ってきたら楽観的更新を解除する（失敗時も元に戻る）。
+  // 初回ロードだけ全画面スケルトンを出す。
+  useEffect(() => {
+    if (game?.state) setEverLoaded(true);
+    setOptimistic(null);
+  }, [game?.state, actionData]);
+
   // Esc はキャンセル。2ステップ目の Esc は相手選択に戻る（選択は破棄しない）。
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (drag) setDrag(null);
       if (targetCardId) setTargetCardId(null);
       else if (targetPlayerId) setTargetPlayerId(null);
       else if (selectedCardId) setSelectedCardId(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [targetCardId, targetPlayerId, selectedCardId]);
+  }, [drag, targetCardId, targetPlayerId, selectedCardId]);
 
   const deckEmpty = table.deckCount === 0;
   const discardEmpty = table.discardCount === 0;
@@ -314,7 +345,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             className="absolute"
             style={{
               left: 202,
-              top: 22,
+              top: 66,
               width: 844,
               height: 342,
               background: "var(--color-table-felt)",
@@ -357,7 +388,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           {game ? (
             <div
               className="absolute z-30 flex items-center justify-center rounded-pill bg-table-accent text-[14px] font-bold text-table-accent-ink"
-              style={{ left: 560, top: 84, width: 224, height: 34 }}
+              style={{ left: 560, top: 0, width: 224, height: 34 }}
               data-testid="turn-pill"
             >
               {table.isViewerTurn
@@ -368,14 +399,37 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
           <span
             className="absolute z-10 text-[12px] font-medium text-table-ink-muted"
-            style={{ left: 870, top: 118 }}
+            style={{ left: 870, top: 158 }}
           >
             時計回り →
           </span>
 
+          {/* 場のドロップゾーン（ドラッグ中のみ強調） */}
+          {drag
+            ? (() => {
+                const dragging = hand.find((h) => h.card.id === drag.id);
+                const active = isOverDropZone(drag.lift, Boolean(dragging?.playable && result.canAct));
+                return (
+                  <div
+                    className="pointer-events-none absolute z-30 rounded-table border-2 border-dashed"
+                    style={{
+                      left: 202,
+                      top: 66,
+                      width: 844,
+                      height: 342,
+                      borderRadius: 171,
+                      borderColor: active ? "var(--color-table-accent)" : "var(--color-table-border)",
+                      background: active ? "rgba(211,248,128,0.06)" : "transparent",
+                    }}
+                    data-testid="drop-zone"
+                  />
+                );
+              })()
+            : null}
+
           {/* 山札 */}
           {!deckEmpty ? (
-            <div className="absolute z-20" style={{ left: 493, top: 120 }} data-testid="deck-stack">
+            <div className="absolute z-20" style={{ left: 493, top: 164 }} data-testid="deck-stack">
               <div className="relative h-[120px] w-[84px]">
                 {[8, 4, 0].map((offset, i) => (
                   <div
@@ -410,7 +464,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           ) : (
             <div
               className="absolute z-20 flex items-center justify-center rounded-card border border-dashed border-table-border text-[11px] text-table-ink-muted"
-              style={{ left: 493, top: 150, width: 84, height: 60 }}
+              style={{ left: 493, top: 194, width: 84, height: 60 }}
               data-testid="deck-empty"
             >
               山札なし
@@ -418,7 +472,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           )}
 
           {/* 引くボタン 124×34 */}
-          <Form method="post" className="absolute z-20" style={{ left: 481, top: 255 }}>
+          <Form method="post" className="absolute z-20" style={{ left: 481, top: 299 }}>
             <input type="hidden" name="intent" value="draw" />
             <button
               type="submit"
@@ -445,7 +499,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
           <div
             className="absolute z-20 text-center text-[11px] font-medium text-table-ink-muted"
-            style={{ left: 401, top: 296, width: 284 }}
+            style={{ left: 401, top: 340, width: 284 }}
           >
             山札 {table.deckCount}
             {drawReason ? (
@@ -456,17 +510,17 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           </div>
 
           {/* 捨て札 92×132 */}
-          <div className="absolute z-20" style={{ left: 661, top: 112 }} data-testid="discard-pile">
-            {table.discardTop ? (
+          <div className="absolute z-20" style={{ left: 661, top: 156 }} data-testid="discard-pile">
+            {discardTopView ? (
               <PlayingCard
-                card={table.discardTop}
+                card={discardTopView}
                 size="discard"
                 abilityTitle={
-                  table.discardTop.abilityName
-                    ? (abilitiesByName.get(table.discardTop.abilityName)?.title ?? null)
+                  discardTopView.abilityName
+                    ? (abilitiesByName.get(discardTopView.abilityName)?.title ?? null)
                     : null
                 }
-                description={abilityDescription(table.discardTop.abilityName)}
+                description={abilityDescription(discardTopView.abilityName)}
                 testId="discard-top"
               />
             ) : (
@@ -481,10 +535,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
           <div
             className="absolute z-20 text-center text-[12px] font-medium text-table-ink"
-            style={{ left: 636, top: 261, width: 142 }}
+            style={{ left: 636, top: 305, width: 142 }}
           >
-            {table.discardTop
-              ? `${table.discardTop.color} ${table.discardTop.number}`
+            {discardTopView
+              ? `${discardTopView.color} ${discardTopView.number}`
               : "場のカード（なし）"}
           </div>
 
@@ -492,17 +546,17 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             className="absolute z-20 flex items-center justify-center rounded-pill-sm text-[11px] font-medium"
             style={{
               left: 656,
-              top: 298,
+              top: 342,
               width: 102,
               height: 26,
               background: "var(--color-table-draw)",
               color: "var(--color-table-accent)",
             }}
           >
-            いまの色：{table.discardTop?.color ?? "なし"}
+            いまの色：{discardTopView?.color ?? "なし"}
           </div>
 
-          {navigation.state !== "idle" ? <GameTableSkeleton /> : null}
+          {!everLoaded && navigation.state !== "idle" ? <GameTableSkeleton /> : null}
 
           {/* 勝敗パネル */}
           {result.isOver ? (
@@ -517,7 +571,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           {/* ガイド行（状態メッセージの唯一の場所） */}
           <p
             className="absolute z-20 text-center text-[15px] font-medium text-table-ink"
-            style={{ left: 500, top: 386, width: 520 }}
+            style={{ left: 500, top: 430, width: 520 }}
             data-testid="guide"
           >
             {guideMessage}
@@ -599,37 +653,102 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           ) : null}
 
           {/* 手札カード x=306+86n（選択中は持ち上げ） */}
-          <div className="absolute inset-0">
-            {hand.map((h, i) => (
-              <div
-                key={h.card.id}
-                className="absolute"
-                style={{ left: 306 + i * 86, top: selectedCardId === h.card.id ? 30 : 46 }}
-              >
-                <PlayingCard
-                  card={h.card}
-                  abilityTitle={h.abilityTitle}
-                  description={abilityDescription(h.card.abilityName)}
-                  selected={selectedCardId === h.card.id || targetCardId === h.card.id}
-                  disabled={
-                    !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
-                  }
-                  onClick={() => {
-                    if (!result.canAct) return;
-                    if (needsCard) {
-                      if (h.card.id === selectedCardId) return;
-                      setTargetCardId((cur) => (cur === h.card.id ? null : h.card.id));
-                      return;
-                    }
-                    if (!h.playable) return;
-                    setSelectedCardId((cur) => (cur === h.card.id ? null : h.card.id));
-                    setTargetPlayerId(null);
-                    setTargetCardId(null);
+          <div
+            className="absolute inset-0"
+            onKeyDown={(event) => {
+              if (!result.canAct || needsCard) return;
+              const index = handView.findIndex((h) => h.card.id === selectedCardId);
+              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                const delta = event.key === "ArrowRight" ? 1 : -1;
+                const next = Math.min(
+                  handView.length - 1,
+                  Math.max(0, (index < 0 ? 0 : index + delta)),
+                );
+                const card = handView[next];
+                if (card) setSelectedCardId(card.card.id);
+                event.preventDefault();
+              }
+              if (event.key === "Enter" && selected) {
+                playCard(selected);
+                event.preventDefault();
+              }
+            }}
+          >
+            {handView.map((h, i) => {
+              const isDragging = drag?.id === h.card.id;
+              const lifted = selectedCardId === h.card.id;
+              return (
+                <div
+                  key={h.card.id}
+                  className="absolute touch-none select-none"
+                  style={{
+                    left: 306 + i * 86,
+                    top: lifted ? 30 : 46,
+                    transform: isDragging ? `translateY(${-drag.lift}px) scale(1.05)` : undefined,
+                    zIndex: isDragging ? 60 : undefined,
+                    transition: isDragging ? "none" : "transform 200ms cubic-bezier(.2,.8,.2,1)",
+                    filter: isDragging ? "drop-shadow(0 12px 18px rgba(0,0,0,0.55))" : undefined,
+                    cursor: h.playable && result.canAct ? "grab" : "not-allowed",
                   }}
-                  testId="hand-card"
-                />
-              </div>
-            ))}
+                  onPointerDown={(event) => {
+                    if (!result.canAct) return;
+                    if (!h.playable) return;
+                    try {
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    } catch {
+                      // 一部の環境ではキャプチャできないが、ドラッグ自体は継続できる
+                    }
+                    setDrag({ id: h.card.id, startY: event.clientY, lift: 0 });
+                  }}
+                  onPointerMove={(event) => {
+                    if (!drag || drag.id !== h.card.id) return;
+                    setDrag({ ...drag, lift: Math.max(0, drag.startY - event.clientY) });
+                  }}
+                  onPointerUp={(event) => {
+                    if (!drag || drag.id !== h.card.id) return;
+                    const lift = Math.max(0, drag.startY - event.clientY);
+                    const decision = dropTargetFor(lift, h.playable);
+                    setDrag(null);
+                    if (decision === "play") {
+                      playCard(h);
+                    } else {
+                      setSelectedCardId(h.card.id);
+                    }
+                  }}
+                  onPointerCancel={() => setDrag(null)}
+                >
+                  <PlayingCard
+                    card={h.card}
+                    abilityTitle={h.abilityTitle}
+                    description={abilityDescription(h.card.abilityName)}
+                    selected={lifted || targetCardId === h.card.id}
+                    disabled={
+                      !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
+                    }
+                    onClick={() => {
+                      if (!result.canAct) return;
+                      if (needsCard) {
+                        if (h.card.id === selectedCardId) return;
+                        setTargetCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                        return;
+                      }
+                      if (!h.playable) return;
+                      setSelectedCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                      setTargetPlayerId(null);
+                      setTargetCardId(null);
+                    }}
+                    onDoubleClick={
+                      needsCard
+                        ? undefined
+                        : () => {
+                            playCard(h);
+                          }
+                    }
+                    testId="hand-card"
+                  />
+                </div>
+              );
+            })}
           </div>
 
           {/* 主CTA 238×56（2段操作: 選ぶ → 出す） */}
