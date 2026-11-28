@@ -1,60 +1,25 @@
 import { DeckRepository } from "./repositories/DeckRepository";
 
+/** 固定デッキのテンプレート slug。デッキ選択 UI は廃止し、全員この 1 種類で対戦する。 */
+export const STARTER_DECK_SLUG = "normal";
+
 export class DeckService {
   constructor(private readonly decks: DeckRepository) {}
 
+  /**
+   * プレイヤーにアクティブなデッキがあることを保証する。
+   * 「既にアクティブ / 既存をアクティブ化 / テンプレートから作成」を DB 側の 1 ステートメントで賄う。
+   */
   async ensureStarterDeck(playerId: string) {
-    const activeDeck = await this.decks.getActivePlayerDeck(playerId);
+    const activeDeck = await this.decks.ensureActivePlayerDeck(playerId, STARTER_DECK_SLUG);
     if (activeDeck) return activeDeck;
 
-    const existingDecks = await this.decks.listPlayerDecks(playerId);
-    if (existingDecks[0]) {
-      await this.decks.deactivatePlayerDecks(playerId);
-      await this.decks.setPlayerDeckActive(existingDecks[0].id, true);
-      return this.decks.getActivePlayerDeck(playerId);
+    // ここから下は失敗経路のみ（通常は 1 往復で返る）。原因を切り分けて返す。
+    const template = await this.decks.getDeckTemplateBySlug(STARTER_DECK_SLUG);
+    if (!template) {
+      throw new Response("Deck template not found: normal", { status: 500 });
     }
-
-    return this.decks.transaction(async (tx) => {
-      const repo = new DeckRepository(tx);
-      const baseTemplate = await repo.getDeckTemplateBySlug("normal");
-      if (!baseTemplate) {
-        throw new Response("Deck template not found: normal", { status: 500 });
-      }
-
-      const createdDeck = await repo.createPlayerDeck({
-        playerId,
-        baseTemplateId: baseTemplate.id,
-        name: `${baseTemplate.name} Deck`,
-        isActive: true,
-      });
-      if (!createdDeck) {
-        throw new Response("Failed to create starter deck", { status: 500 });
-      }
-
-      const templateCards = await repo.listDeckTemplateCards(baseTemplate.id);
-      await repo.createPlayerDeckCards(
-        templateCards.map((row) => ({
-          playerDeckId: createdDeck.id,
-          cardTemplateId: row.cardTemplateId,
-          count: row.count,
-        })),
-      );
-
-      const templateAbilities = await repo.listDeckTemplateAbilities(baseTemplate.id);
-      await repo.createPlayerDeckAbilities(
-        templateAbilities.map((row) => ({
-          playerDeckId: createdDeck.id,
-          abilityName: row.abilityName,
-          count: row.count,
-        })),
-      );
-
-      const nextActiveDeck = await repo.getActivePlayerDeck(playerId);
-      if (!nextActiveDeck) {
-        throw new Response("Starter deck was not activated", { status: 500 });
-      }
-      return nextActiveDeck;
-    });
+    throw new Response("Failed to create starter deck", { status: 500 });
   }
 
   async requireActiveDeck(playerId: string) {
@@ -78,4 +43,3 @@ export class DeckService {
     });
   }
 }
-

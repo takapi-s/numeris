@@ -89,17 +89,12 @@ export async function action(args: Route.ActionArgs) {
     return await roomService.leaveRoomByPublicId(roomPublicId, me.playerId);
   }
 
-  const roomRepo = new RoomRepository(dbClient);
-  const room = await roomRepo.getRoomByIdentifier(roomPublicId);
-  if (!room) throw new Response("Room not found", { status: 404 });
-  const isOwner = await roomRepo.isRoomOwner(room.id, me.playerId);
-  if (!isOwner) throw new Response("Forbidden", { status: 403 });
-
   if (intent !== "start_game") {
     throw new Response("Bad Request", { status: 400 });
   }
 
-  await new GameService(dbClient).startGame(roomPublicId);
+  // 部屋の存在確認とオーナー判定は startGame の 1 ステートメントに含める（往復を増やさない）。
+  await new GameService(dbClient).startGame(roomPublicId, me.playerId);
   throw redirect(href("/game/:roomID", { roomID: roomPublicId }));
 }
 

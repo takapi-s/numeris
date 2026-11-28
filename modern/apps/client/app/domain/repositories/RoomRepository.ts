@@ -1,5 +1,5 @@
 import { players, roomPlayers, rooms } from "@packages/db/schemas";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { generateRoomCode } from "../roomCode";
 import { roomIdentifierCondition } from "../roomLookup";
 import type { DrizzleDB } from "../types";
@@ -50,23 +50,38 @@ export class RoomRepository {
   }
 
   /**
-   * 6 桁コードを採番して部屋を作る。
+   * 6 桁コードを採番して部屋を作り、作成者を同時に参加させる（1 ステートメント）。
    * コードは一意制約に当たったら生成し直す（最大 MAX_CODE_ATTEMPTS 回）。
+   * 部屋と参加は同じステートメントなので、片方だけ残ることはない。
    */
-  async createRoom(ownerPlayerId: string, selectedDeckId: string) {
+  async createRoomWithOwner(ownerPlayerId: string, selectedDeckId: string) {
     for (let attempt = 1; attempt <= MAX_CODE_ATTEMPTS; attempt += 1) {
       const code = generateRoomCode();
       try {
-        const created = await this.db
-          .insert(rooms)
-          .values({ ownerPlayerId, status: "waiting", selectedDeckId, code })
-          .returning({
-            id: rooms.id,
-            publicId: rooms.publicId,
-            code: rooms.code,
-            selectedDeckId: rooms.selectedDeckId,
-          });
-        return created[0] ?? null;
+        const rows = await this.db.execute(sql`
+          WITH r AS (
+            INSERT INTO rooms (owner_player_id, status, selected_deck_id, code)
+            VALUES (${ownerPlayerId}::uuid, 'waiting', ${selectedDeckId}::uuid, ${code}::text)
+            RETURNING id, public_id, code, selected_deck_id
+          ),
+          rp AS (
+            INSERT INTO room_players (room_id, player_id, is_owner)
+            SELECT r.id, ${ownerPlayerId}::uuid, true FROM r
+            RETURNING 1
+          )
+          SELECT id,
+                 public_id AS "publicId",
+                 code,
+                 selected_deck_id AS "selectedDeckId"
+          FROM r
+        `);
+        const created = (rows as unknown as Array<{
+          id: number;
+          publicId: string;
+          code: string;
+          selectedDeckId: string | null;
+        }>)[0];
+        return created ?? null;
       } catch (error) {
         const isDuplicateCode = (error as { code?: string } | null)?.code === "23505";
         if (isDuplicateCode && attempt < MAX_CODE_ATTEMPTS) continue;
@@ -122,20 +137,42 @@ export class RoomRepository {
     return map;
   }
 
+  /**
+   * 参加を 1 ステートメントで行う。
+   *
+   * - 既に参加済み → 何も変えずに成功（従来どおり素通し）
+   * - 定員（MAX_ROOM_PLAYERS）超過 → 400
+   * - 部屋が無い → 404
+   *
+   * 「存在確認 → 人数カウント → INSERT」の 3 往復を、参加条件を WHERE に埋めた
+   * INSERT ... SELECT 1 本にまとめた。影響行数 0 のときだけ理由を追加クエリで切り分ける。
+   */
   async joinRoom(roomId: number, playerId: string, isOwner: boolean) {
-    // 定員（MAX_ROOM_PLAYERS）を超える参加は 400 で断る。既に参加済みなら素通り。
-    const existing = await this.db
-      .select({ playerId: roomPlayers.playerId })
-      .from(roomPlayers)
-      .where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)))
-      .limit(1);
-    if (!existing[0]) {
-      const count = await this.countRoomPlayers(roomId);
-      if (count >= MAX_ROOM_PLAYERS) {
-        throw new Response(`このルームは満員です（上限 ${MAX_ROOM_PLAYERS} 人）`, { status: 400 });
-      }
+    const rows = await this.db.execute(sql`
+      INSERT INTO room_players (room_id, player_id, is_owner)
+      SELECT r.id, ${playerId}::uuid, ${isOwner}::boolean
+      FROM rooms r
+      WHERE r.id = ${roomId}::int
+        AND (
+          EXISTS (
+            SELECT 1 FROM room_players rp
+            WHERE rp.room_id = r.id AND rp.player_id = ${playerId}::uuid
+          )
+          OR (SELECT count(*) FROM room_players rp2 WHERE rp2.room_id = r.id) < ${MAX_ROOM_PLAYERS}::int
+        )
+      ON CONFLICT (room_id, player_id) DO UPDATE SET is_owner = room_players.is_owner
+      RETURNING player_id
+    `);
+    if ((rows as unknown as unknown[]).length > 0) return;
+
+    // ここから下は失敗経路のみ（追加の往復は 2 回まで）。
+    const exists = await this.db.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).limit(1);
+    if (!exists[0]) throw new Response("Room not found", { status: 404 });
+    const count = await this.countRoomPlayers(roomId);
+    if (count >= MAX_ROOM_PLAYERS) {
+      throw new Response(`このルームは満員です（上限 ${MAX_ROOM_PLAYERS} 人）`, { status: 400 });
     }
-    await this.db.insert(roomPlayers).values({ roomId, playerId, isOwner }).onConflictDoNothing();
+    throw new Response("Failed to join room", { status: 500 });
   }
 
   async leaveRoom(roomId: number, playerId: string) {

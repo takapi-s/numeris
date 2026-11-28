@@ -1,16 +1,6 @@
 import { db } from "@packages/db/client.server";
-import {
-  cardTemplates,
-  deckTemplateAbilities,
-  deckTemplateCards,
-  deckTemplates,
-  gameEvents,
-  games,
-  players,
-  roomPlayers,
-  rooms,
-} from "@packages/db/schemas";
-import { asc, eq } from "drizzle-orm";
+import { gameEvents, games, rooms } from "@packages/db/schemas";
+import { eq, sql } from "drizzle-orm";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import { Game, makeInitialState } from "../game/domain/Game";
 import type { GameCard, GameState } from "../game/domain/GameState";
@@ -49,92 +39,149 @@ export class GameService {
 
   constructor(private readonly dbClient: ReturnType<typeof db>) {}
 
-  async startGame(roomPublicId: string): Promise<GameState> {
+  /**
+   * 対戦を開始する。
+   *
+   * DB 往復は 2 回だけ:
+   *   ① 部屋・参加者・アビリティ定義・固定デッキ（カード/アビリティ構成）を 1 ステートメントでまとめ読み
+   *   ② ゲーム作成 + ルーム状態更新 + 開始イベントを 1 ステートメント（データ変更 CTE）で書き込み
+   *
+   * ①で部屋が無ければ 404、actorPlayerId を渡した場合はオーナー以外を 403 で弾く。
+   */
+  async startGame(roomPublicId: string, actorPlayerId?: string): Promise<GameState> {
+    const actor = actorPlayerId ?? null;
+
     return this.dbClient.transaction(async (tx) => {
-      const roomRows = await tx
-        .select({ id: rooms.id, selectedDeckId: rooms.selectedDeckId })
-        .from(rooms)
-        .where(roomIdentifierCondition(roomPublicId))
-        .limit(1);
-      const room = roomRows[0];
+      const bundleRows = await tx.execute(sql`
+        WITH r AS (
+          SELECT id, selected_deck_id FROM rooms
+          WHERE ${roomIdentifierCondition(roomPublicId)}
+          LIMIT 1
+        ),
+        dt AS (
+          SELECT id FROM deck_templates WHERE slug = ${FIXED_DECK_SLUG} LIMIT 1
+        )
+        SELECT
+          (SELECT json_build_object('id', r.id, 'selectedDeckId', r.selected_deck_id) FROM r) AS room,
+          (SELECT coalesce(json_agg(
+                    json_build_object(
+                      'playerId', rp.player_id,
+                      'displayName', p.display_name,
+                      'isOwner', rp.is_owner
+                    ) ORDER BY rp.joined_at
+                  ), '[]'::json)
+             FROM room_players rp
+             JOIN players p ON p.id = rp.player_id, r
+            WHERE rp.room_id = r.id) AS players,
+          (SELECT coalesce(json_agg(
+                    json_build_object(
+                      'name', a.name,
+                      'title', a.title,
+                      'canPlayRule', a.can_play_rule,
+                      'onPlayEffects', a.on_play_effects,
+                      'traitEffects', a.trait_effects
+                    )
+                  ), '[]'::json)
+             FROM abilities a) AS abilities,
+          (SELECT json_build_object('id', dt.id) FROM dt) AS deck_template,
+          (SELECT coalesce(json_agg(
+                    json_build_object('count', dtc.count, 'color', ct.color, 'number', ct.number)
+                    ORDER BY ct.color, ct.number
+                  ), '[]'::json)
+             FROM deck_template_cards dtc
+             JOIN card_templates ct ON ct.id = dtc.card_template_id, dt
+            WHERE dtc.deck_template_id = dt.id) AS deck_cards,
+          (SELECT coalesce(json_agg(
+                    json_build_object('abilityName', dta.ability_name, 'count', dta.count)
+                  ), '[]'::json)
+             FROM deck_template_abilities dta, dt
+            WHERE dta.deck_template_id = dt.id) AS deck_abilities
+      `);
+
+      const bundle = (bundleRows as unknown as Array<{
+        room: { id: number; selectedDeckId: string | null } | null;
+        players: Array<{ playerId: string; displayName: string; isOwner: boolean }>;
+        abilities: Array<{
+          name: string;
+          title: string;
+          canPlayRule: unknown;
+          onPlayEffects: unknown;
+          traitEffects: unknown;
+        }>;
+        deck_template: { id: string } | null;
+        deck_cards: Array<{ count: number; color: string; number: number }>;
+        deck_abilities: Array<{ abilityName: string; count: number }>;
+      }>)[0];
+
+      const room = bundle?.room ?? null;
       if (!room) throw new Response("Room not found", { status: 404 });
 
-      const roomPlayerRows = await tx
-        .select({ playerId: roomPlayers.playerId, displayName: players.displayName })
-        .from(roomPlayers)
-        .innerJoin(players, eq(players.id, roomPlayers.playerId))
-        .where(eq(roomPlayers.roomId, room.id))
-        // 手番順を参加順に固定する。並び順の指定が無いと5人対戦で順序が不定になる。
-        .orderBy(asc(roomPlayers.joinedAt));
+      const roomPlayerRows = bundle!.players.map((p) => ({
+        playerId: p.playerId,
+        displayName: p.displayName,
+      }));
+
+      // 開始はオーナーのみ（役割判定も ① の読み取りに含まれている）。
+      if (actor && !bundle!.players.some((p) => p.playerId === actor && p.isOwner)) {
+        throw new Response("Forbidden", { status: 403 });
+      }
 
       if (roomPlayerRows.length < 2) throw new Response("Need at least 2 players", { status: 400 });
 
-      const abilityRepo = new AbilityRepository(tx as any);
-      const abilityRows = await abilityRepo.listAll();
-      const abilityDefs: AbilityDefinition[] = abilityRows.map((r: any) => ({
-        name: r.name,
-        title: r.title,
-        canPlayRule: (r.canPlayRule as any) ?? null,
-        onPlayEffects: (r.onPlayEffects as any) ?? null,
-        traitEffects: (r.traitEffects as any) ?? null,
-      }));
-
-      // デッキは固定。room の selectedDeckId には依存せず、常にノーマル固定テンプレートを使う。
-      const deckTemplateRows = await tx
-        .select({ id: deckTemplates.id })
-        .from(deckTemplates)
-        .where(eq(deckTemplates.slug, FIXED_DECK_SLUG))
-        .limit(1);
-      const deckTemplate = deckTemplateRows[0];
-      if (!deckTemplate) {
+      if (!bundle!.deck_template) {
         throw new Response("固定デッキ（normal）が投入されていません", { status: 500 });
       }
 
-      const deckCardRows = await tx
-        .select({
-          count: deckTemplateCards.count,
-          color: cardTemplates.color,
-          number: cardTemplates.number,
-        })
-        .from(deckTemplateCards)
-        .innerJoin(cardTemplates, eq(cardTemplates.id, deckTemplateCards.cardTemplateId))
-        .where(eq(deckTemplateCards.deckTemplateId, deckTemplate.id));
+      const abilityDefs: AbilityDefinition[] = bundle!.abilities.map((r) => ({
+        name: r.name,
+        title: r.title,
+        canPlayRule: (r.canPlayRule as AbilityDefinition["canPlayRule"]) ?? null,
+        onPlayEffects: (r.onPlayEffects as AbilityDefinition["onPlayEffects"]) ?? null,
+        traitEffects: (r.traitEffects as AbilityDefinition["traitEffects"]) ?? null,
+      }));
 
+      // デッキは固定。room の selectedDeckId には依存せず、常にノーマル固定テンプレートを使う。
       let seq = 0;
       const deck: GameCard[] = [];
-      for (const row of deckCardRows) {
+      for (const row of bundle!.deck_cards) {
         for (let i = 0; i < row.count; i++) {
           deck.push({
             id: `c_${seq++}`,
-            color: row.color as any,
+            color: row.color as GameCard["color"],
             number: row.number,
             abilityName: null,
           });
         }
       }
 
-      const abilityCountRows = await tx
-        .select({ abilityName: deckTemplateAbilities.abilityName, count: deckTemplateAbilities.count })
-        .from(deckTemplateAbilities)
-        .where(eq(deckTemplateAbilities.deckTemplateId, deckTemplate.id));
-
       const abilityPool: string[] = [];
-      for (const a of abilityCountRows) {
+      for (const a of bundle!.deck_abilities) {
         for (let i = 0; i < a.count; i++) abilityPool.push(a.abilityName);
       }
 
       shuffle(deck);
       assignAbilities(deck, abilityPool);
       const state = makeInitialState({ players: roomPlayerRows, deck });
-      await tx.update(rooms).set({ status: "in_game" }).where(eq(rooms.id, room.id));
-      const game = await tx
-        .insert(games)
-        .values({ roomId: room.id, state })
-        .returning({ id: games.id });
 
-      await tx
-        .insert(gameEvents)
-        .values({ roomId: room.id, gameId: game[0]!.id, type: "game_started", payload: {} });
+      // ゲーム作成・ルーム状態・開始イベントは 1 ステートメント（データ変更 CTE は必ず実行される）。
+      await tx.execute(sql`
+        WITH g AS (
+          INSERT INTO games (room_id, state)
+          VALUES (${room.id}::int, ${JSON.stringify(state)}::jsonb)
+          RETURNING id
+        ),
+        u AS (
+          UPDATE rooms SET status = 'in_game' WHERE id = ${room.id}::int
+          RETURNING 1
+        ),
+        e AS (
+          INSERT INTO game_events (room_id, game_id, type, payload)
+          SELECT ${room.id}::int, g.id, 'game_started', '{}'::jsonb FROM g
+          RETURNING 1
+        )
+        SELECT id FROM g
+      `);
+
       return state;
     });
   }

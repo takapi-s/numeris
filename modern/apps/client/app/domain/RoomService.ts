@@ -5,9 +5,9 @@ export class RoomService {
   constructor(private readonly rooms: RoomRepository) {}
 
   async createRoom(ownerPlayerId: string, selectedDeckId: string) {
-    const created = await this.rooms.createRoom(ownerPlayerId, selectedDeckId);
+    // 部屋の作成と作成者の参加は 1 ステートメント（往復 1 回）で行う。
+    const created = await this.rooms.createRoomWithOwner(ownerPlayerId, selectedDeckId);
     if (!created) throw new Response("Failed to create room", { status: 500 });
-    await this.rooms.joinRoom(created.id, ownerPlayerId, true);
     return created;
   }
 
