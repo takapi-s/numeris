@@ -86,3 +86,45 @@
     outline-offset: 2px;
   }
 }
+
+/* ---- アニメーション（transform / opacity のみ） ---- */
+@keyframes numeris-card-enter {
+  from { transform: translateY(24px) scale(0.92); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes numeris-discard-enter {
+  from { transform: translateY(-10px) scale(0.96); opacity: 0.4; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes numeris-flip {
+  0% { transform: rotateY(0deg); }
+  50% { transform: rotateY(90deg); }
+  100% { transform: rotateY(0deg); }
+}
+@keyframes numeris-glow {
+  from { box-shadow: 0 0 0 3px var(--color-table-accent); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+@keyframes numeris-deal {
+  from { transform: translateY(-160px) scale(0.8); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes numeris-shuffle {
+  0% { transform: translateY(0) rotate(0deg); }
+  40% { transform: translateY(-18px) rotate(-8deg) scale(1.06); }
+  70% { transform: translateY(-6px) rotate(6deg) scale(1.02); }
+  100% { transform: translateY(0) rotate(0deg); }
+}
+
+.anim-card-enter { animation: numeris-card-enter 200ms ease-out both; }
+.anim-discard-enter { animation: numeris-discard-enter 180ms ease-out both; }
+.anim-flip { animation: numeris-flip 320ms ease-in-out both; }
+.anim-glow { animation: numeris-glow 200ms ease-out both; }
+.anim-deal { animation: numeris-deal 260ms ease-out both; }
+.anim-shuffle { animation: numeris-shuffle 700ms ease-in-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim-card-enter, .anim-discard-enter, .anim-flip, .anim-glow, .anim-deal, .anim-shuffle {
+    animation: none !important;
+  }
+}
