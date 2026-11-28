@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { ABILITY_TEXTS, abilityDescription, abilityTextList, abilityTitleOf } from "./abilityText";
+import {
+  ABILITY_GROUPS,
+  ABILITY_NOTES,
+  ABILITY_TEXTS,
+  abilityDescription,
+  abilityTextList,
+  abilityTitleOf,
+} from "./abilityText";
 
 /** docs/game-rules.md 4章の 22 種（表記も一致させる）。 */
 const DOC_NAMES = [
@@ -59,5 +66,19 @@ describe("abilityText", () => {
     expect(abilityDescription("reaper")).toBe("このカードは出せない");
     expect(abilityTitleOf("Uno")).toBe("ウノ!");
     expect(abilityTextList()).toHaveLength(22);
+  });
+
+  it("ルールパネルの4グループが22種を過不足なく1回ずつ持つ", () => {
+    const grouped = ABILITY_GROUPS.flatMap((group) => [...group.names]);
+    expect(grouped).toHaveLength(22);
+    expect([...grouped].sort()).toEqual([...DOC_NAMES].sort());
+    expect(ABILITY_GROUPS.map((group) => group.names.length)).toEqual([6, 6, 2, 8]);
+  });
+
+  it("注記は実在する効果名を指す", () => {
+    for (const note of ABILITY_NOTES) {
+      expect(DOC_NAMES).toContain(note.name);
+      expect(note.note.length).toBeGreaterThan(0);
+    }
   });
 });

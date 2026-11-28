@@ -11,7 +11,12 @@ import { PlayerService } from "../../domain/PlayerService";
 import { AbilityRepository } from "../../domain/repositories/AbilityRepository";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import type { AbilityDefinition } from "../../game/abilities/AbilityTypes";
-import { abilityDescription, abilityTextList } from "../../game/abilities/abilityText";
+import {
+  ABILITY_GROUPS,
+  ABILITY_NOTES,
+  abilityDescription,
+  abilityTextOf,
+} from "../../game/abilities/abilityText";
 import type { GameState } from "../../game/domain/GameState";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
@@ -680,21 +685,45 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             <p className="mt-1 text-[11px] text-table-ink-muted">
               カードの上にカーソルを置くか、Tab でフォーカスすると説明が出ます。
             </p>
-            <div
-              className="mt-3 max-h-[320px] overflow-y-auto rounded-btn border border-table-border bg-table-sunken p-3"
-              data-testid="ability-list"
-            >
-              <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-                {abilityTextList().map((ability) => (
-                  <li key={ability.name} className="flex items-baseline gap-2 text-[12px]">
-                    <span className="w-[7.5em] shrink-0 font-bold text-table-ink">
-                      {ability.title}
+            <div className="mt-3 space-y-4" data-testid="ability-list">
+              {ABILITY_GROUPS.map((group) => (
+                <section key={group.title}>
+                  <div className="flex items-center gap-2 border-b border-table-border pb-1">
+                    <h4 className="text-[10px] font-bold tracking-[0.08em] text-table-accent">
+                      {group.title}
+                    </h4>
+                    <span className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-chip bg-table-pill px-1 text-[10px] font-bold text-table-ink-muted">
+                      {group.names.length}
                     </span>
-                    <span className="text-table-ink-muted">{ability.description}</span>
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                  <ul className="mt-1 grid grid-cols-2 gap-x-6">
+                    {group.names.map((name) => {
+                      const text = abilityTextOf(name);
+                      if (!text) return null;
+                      return (
+                        <li
+                          key={name}
+                          className="flex h-[26px] items-center gap-2 whitespace-nowrap text-[12px]"
+                        >
+                          <span className="w-[96px] shrink-0 font-bold text-table-ink">
+                            {text.title}
+                          </span>
+                          <span className="text-table-ink-muted">{text.description}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
             </div>
+            <ul
+              className="mt-4 space-y-1 text-[11px] text-table-ink-muted"
+              data-testid="ability-notes"
+            >
+              {ABILITY_NOTES.map((note) => (
+                <li key={`note-${note.name}`}>※{note.note}</li>
+              ))}
+            </ul>
             <button
               type="button"
               onClick={() => setShowRules(false)}

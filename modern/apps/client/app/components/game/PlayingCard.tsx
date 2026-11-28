@@ -21,17 +21,17 @@ type CardGeometry = {
   inner: string;
   /** 左上の角数字。 */
   cornerTop: { size: number; left: number; top: number };
-  /** 中央の大きな数字。挿絵の領域を空けるため 48 -> 36。 */
-  center: { size: number; left: number; top: number };
-  /** 挿絵（面基準の座標）。 */
+  /** 挿絵（面基準の座標）。top は効果名と干渉しない固定値。 */
   illust: { size: number; left: number; top: number };
   /** 効果名。 */
   ability: { size: number; left: number; bottom: number; maxWidth: number };
 };
 
 /**
- * カードの実寸（Figma 案②）。
+ * カードの実寸（中央数字なし案 = C' 確定）。
  * 手札 102×146 が正で、捨て札・プレビューは同じ比率で縮小した値。
+ * 効果名は 12px が上限（14px は5枚重ねで欠け、16px は面からはみ出す）、
+ * 挿絵は 64px が実用上限（68px で余白 8px、72px で数字と横並び）。
  */
 const SIZES: Record<PlayingCardSize, CardGeometry> = {
   hand: {
@@ -40,9 +40,8 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     pad: 5,
     outer: "11px",
     inner: "7px",
-    cornerTop: { size: 17, left: 9, top: 3 },
-    center: { size: 36, left: 32, top: 24 },
-    illust: { size: 44, left: 24, top: 64 },
+    cornerTop: { size: 18, left: 9, top: 3 },
+    illust: { size: 64, left: 14, top: 37 },
     ability: { size: 12, left: 8, bottom: 6, maxWidth: 76 },
   },
   discard: {
@@ -52,8 +51,7 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 15, left: 8, top: 3 },
-    center: { size: 32, left: 28, top: 21 },
-    illust: { size: 40, left: 21, top: 57 },
+    illust: { size: 57, left: 12, top: 34 },
     ability: { size: 11, left: 7, bottom: 5, maxWidth: 68 },
   },
   preview: {
@@ -63,8 +61,7 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 11, left: 6, top: 2 },
-    center: { size: 22, left: 20, top: 12 },
-    illust: { size: 26, left: 15, top: 38 },
+    illust: { size: 39, left: 9, top: 23 },
     ability: { size: 8, left: 5, bottom: 3, maxWidth: 46 },
   },
 };
@@ -99,7 +96,7 @@ export function PlayingCard({
   const interactive = typeof onClick === "function";
   const Tag = interactive ? "button" : "div";
   const illustration = card.abilityName ? `/illust/${card.abilityName}.png` : null;
-  const tipId = `card-tip-${String(card.id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const tipId = `tip-${card.id}`;
 
   return (
     <Tag
@@ -114,13 +111,17 @@ export function PlayingCard({
       onBlur={() => setTipOpen(false)}
       className={[
         "group relative block shrink-0 text-left transition",
+        "focus-visible:outline-[3px] focus-visible:outline-table-accent focus-visible:outline-offset-2",
         interactive && !disabled ? "cursor-pointer hover:brightness-105" : "",
         disabled ? "cursor-not-allowed opacity-50" : "",
       ].join(" ")}
       style={{ width: s.width, height: s.height }}
     >
       <div
-        className="h-full w-full"
+        className={[
+          "h-full w-full transition-[transform,box-shadow] duration-150",
+          tipOpen ? "-translate-y-3 shadow-lift" : "",
+        ].join(" ")}
         style={{ background: "var(--color-table-ink)", borderRadius: s.outer, padding: s.pad }}
       >
         <div
@@ -130,13 +131,6 @@ export function PlayingCard({
           <span
             className="absolute font-bold leading-none text-table-ink"
             style={{ left: s.cornerTop.left, top: s.cornerTop.top, fontSize: s.cornerTop.size }}
-          >
-            {card.number}
-          </span>
-
-          <span
-            className="absolute font-bold leading-[1] text-table-ink"
-            style={{ left: s.center.left, top: s.center.top, fontSize: s.center.size }}
           >
             {card.number}
           </span>
@@ -178,12 +172,16 @@ export function PlayingCard({
           id={tipId}
           role="tooltip"
           className={[
-            "pointer-events-none absolute left-0 z-50 w-[190px] rounded-btn border border-table-border bg-table-pill px-2 py-1.5 text-[11px] font-medium leading-snug text-table-ink shadow-lg",
+            "pointer-events-none absolute left-0 z-50 w-max max-w-[280px] whitespace-nowrap rounded-badge border border-table-tip-line bg-table-surface px-[13px] py-2 text-[12px] font-medium leading-snug text-table-ink shadow-lg",
             tipOpen ? "block" : "hidden",
           ].join(" ")}
-          style={{ bottom: "calc(100% + 8px)" }}
+          style={{ bottom: "calc(100% + 20px)" }}
         >
           {description}
+          <span
+            aria-hidden="true"
+            className="absolute -bottom-[6px] left-[18px] h-[11px] w-[11px] rotate-45 border-b border-r border-table-tip-line bg-table-surface"
+          />
         </span>
       ) : null}
     </Tag>

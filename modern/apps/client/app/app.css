@@ -40,6 +40,12 @@
   --color-table-draw: #254b37;
   --color-table-draw-line: #557457;
 
+  /* ツールチップ（design 仕様。地は table-surface を共用） */
+  --color-table-tip-line: #3d5f50;
+
+  /* 影 */
+  --shadow-lift: 0 10px 24px rgba(0, 0, 0, 0.45);
+
   /* 角丸（Figma 実測値） */
   --radius-chip: 7px;
   --radius-card: 8px;
