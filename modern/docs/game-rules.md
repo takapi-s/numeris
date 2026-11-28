@@ -123,6 +123,9 @@
 
 ## 4. アビリティ（22 種）
 
+> 画面に出す 1 行説明は `apps/client/app/game/abilities/abilityText.ts` が持つ。
+> この表を直したら同じターンで `abilityText.ts` も直す（逆も同じ）。
+
 `abilities` テーブルの実データと `AbilityEngine` の実装を突き合わせた結果です。（実測: 22 行）
 
 「実装」列の意味:

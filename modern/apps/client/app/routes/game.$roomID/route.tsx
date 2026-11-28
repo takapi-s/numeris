@@ -11,6 +11,7 @@ import { PlayerService } from "../../domain/PlayerService";
 import { AbilityRepository } from "../../domain/repositories/AbilityRepository";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import type { AbilityDefinition } from "../../game/abilities/AbilityTypes";
+import { abilityDescription, abilityTextList } from "../../game/abilities/abilityText";
 import type { GameState } from "../../game/domain/GameState";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
@@ -433,6 +434,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                     ? (abilitiesByName.get(table.discardTop.abilityName)?.title ?? null)
                     : null
                 }
+                description={abilityDescription(table.discardTop.abilityName)}
                 testId="discard-top"
               />
             ) : (
@@ -514,7 +516,11 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           {/* 出そうとしているカード */}
           {selected ? (
             <div className="absolute z-10" style={{ left: 27, top: 132 }}>
-              <PlayingCard card={selected.card} size="preview" abilityTitle={selected.abilityTitle} />
+              <PlayingCard
+                card={selected.card}
+                size="preview"
+                abilityTitle={selected.abilityTitle}
+              />
               <p className="mt-1 w-[62px] text-center text-[9px] leading-tight text-table-ink-muted">
                 出そうとしているカード
               </p>
@@ -571,6 +577,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 <PlayingCard
                   card={h.card}
                   abilityTitle={h.abilityTitle}
+                  description={abilityDescription(h.card.abilityName)}
                   selected={selectedCardId === h.card.id || targetCardId === h.card.id}
                   disabled={
                     !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
@@ -668,6 +675,26 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               <li>山札が尽きたら捨て札を切り直します。両方空でも対戦は続きます。</li>
               <li>手札が0枚になった人の勝ち。同時上がりとデッドロックは引き分けです。</li>
             </ul>
+
+            <p className="mt-6 text-[13px] font-bold text-table-accent">カードの効果（22種）</p>
+            <p className="mt-1 text-[11px] text-table-ink-muted">
+              カードの上にカーソルを置くか、Tab でフォーカスすると説明が出ます。
+            </p>
+            <div
+              className="mt-3 max-h-[320px] overflow-y-auto rounded-btn border border-table-border bg-table-sunken p-3"
+              data-testid="ability-list"
+            >
+              <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+                {abilityTextList().map((ability) => (
+                  <li key={ability.name} className="flex items-baseline gap-2 text-[12px]">
+                    <span className="w-[7.5em] shrink-0 font-bold text-table-ink">
+                      {ability.title}
+                    </span>
+                    <span className="text-table-ink-muted">{ability.description}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
             <button
               type="button"
               onClick={() => setShowRules(false)}

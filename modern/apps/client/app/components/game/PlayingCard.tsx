@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { GameCard } from "../../game/domain/GameState";
 
 const COLOR_VAR: Record<string, string> = {
@@ -81,6 +82,7 @@ export function PlayingCard({
   card,
   size = "hand",
   abilityTitle = null,
+  description = null,
   selected = false,
   disabled = false,
   onClick,
@@ -89,24 +91,34 @@ export function PlayingCard({
   card: GameCard;
   size?: PlayingCardSize;
   abilityTitle?: string | null;
+  /** 効果の1行説明。ホバー・フォーカスで出す（カード面には出さない）。 */
+  description?: string | null;
   selected?: boolean;
   disabled?: boolean;
   onClick?: () => void;
   testId?: string;
 }) {
+  const [tipOpen, setTipOpen] = useState(false);
   const s = SIZES[size];
   const face = COLOR_VAR[card.color] ?? "var(--color-table-seat)";
   const interactive = typeof onClick === "function";
   const Tag = interactive ? "button" : "div";
   const illustration = card.abilityName ? `/illust/${card.abilityName}.png` : null;
+  const tipId = `card-tip-${String(card.id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   return (
     <Tag
       {...(interactive ? { type: "button" as const, onClick, disabled } : {})}
       data-testid={testId}
       aria-pressed={interactive ? selected : undefined}
+      aria-describedby={description ? tipId : undefined}
+      tabIndex={interactive ? undefined : 0}
+      onMouseEnter={() => description && setTipOpen(true)}
+      onMouseLeave={() => setTipOpen(false)}
+      onFocus={() => description && setTipOpen(true)}
+      onBlur={() => setTipOpen(false)}
       className={[
-        "relative block shrink-0 text-left transition",
+        "group relative block shrink-0 text-left transition",
         interactive && !disabled ? "cursor-pointer hover:brightness-105" : "",
         disabled ? "cursor-not-allowed opacity-50" : "",
       ].join(" ")}
@@ -175,6 +187,19 @@ export function PlayingCard({
       {selected ? (
         <span className="absolute -top-7 left-1/2 inline-flex h-[22px] -translate-x-1/2 items-center rounded-btn bg-table-accent px-2 text-[10px] font-bold text-table-accent-ink">
           選択中
+        </span>
+      ) : null}
+      {description ? (
+        <span
+          id={tipId}
+          role="tooltip"
+          className={[
+            "pointer-events-none absolute left-0 z-50 w-[190px] rounded-btn border border-table-border bg-table-pill px-2 py-1.5 text-[11px] font-medium leading-snug text-table-ink shadow-lg",
+            tipOpen ? "block" : "hidden",
+          ].join(" ")}
+          style={{ bottom: "calc(100% + 8px)" }}
+        >
+          {description}
         </span>
       ) : null}
     </Tag>
