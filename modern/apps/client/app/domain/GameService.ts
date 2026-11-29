@@ -4,7 +4,12 @@ import { desc, eq, inArray, sql } from "drizzle-orm";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import { Game, makeInitialState } from "../game/domain/Game";
 import type { GameCard, GameState } from "../game/domain/GameState";
-import { isGameOverState, planFinishStats, planGameFinish } from "../game/domain/gameFinish";
+import {
+  isGameOverState,
+  planFinishStats,
+  planGameFinish,
+  snapshotForFinish,
+} from "../game/domain/gameFinish";
 import { applyPlayerLeave } from "../game/domain/playerLeave";
 import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
@@ -290,7 +295,8 @@ export class GameService {
 
       // 終了済みの試合には触らない。ドメイン側は無言の no-op なので、
       // ここで弾かないと card_played 等の幻イベントだけが記録される。
-      const previousState = row.state as GameState;
+      // Game は row.state をその場で書き換えるため、比較用の写しをここで取る。
+      const previousState = snapshotForFinish(row.state as GameState);
       if (isGameOverState(previousState)) return previousState;
 
       const abilityRepo = new AbilityRepository(tx as any);

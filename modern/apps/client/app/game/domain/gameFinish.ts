@@ -58,6 +58,18 @@ export function planGameFinish(
   };
 }
 
+/**
+ * 変更前の状態の写し（`planGameFinish` の比較用）。
+ *
+ * `Game` は渡された state を**その場で**書き換える（`Game.from(row.state)` の後は
+ * `row.state` も同じオブジェクト）。そのまま `planGameFinish(previousState, nextState)`
+ * に渡すと両方が終了後の状態になり、「たった今 終了した」を検出できず
+ * `game_finished` も通算成績の加算も走らない。判定に要る項目だけを先に写し取る。
+ */
+export function snapshotForFinish(state: GameState): GameState {
+  return { ...state };
+}
+
 export type FinishStatsPlan = {
   /** 対戦数（`games_played`）を +1 するプレイヤー。そのゲームの参加者全員。 */
   participantIds: string[];

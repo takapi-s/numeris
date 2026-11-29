@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { makeInitialState } from "./Game";
+import { Game, makeInitialState } from "./Game";
 import type { GameCard, GameState } from "./GameState";
-import { isGameOverState, planFinishStats, planGameFinish } from "./gameFinish";
+import { isGameOverState, planFinishStats, planGameFinish, snapshotForFinish } from "./gameFinish";
 
 const card = (id: string): GameCard => ({ id, color: "red", number: 1 });
 
@@ -127,6 +127,40 @@ describe("planGameFinish", () => {
       drawReason: null,
       reason: null,
     });
+  });
+});
+
+describe("snapshotForFinish", () => {
+  const nearWin = (): GameState => {
+    const state = stateFor();
+    state.hands.p1 = [{ id: "win", color: "red", number: 1 }];
+    state.discardPile = [{ id: "top", color: "red", number: 5 }];
+    state.currentTurnPlayerId = "p1";
+    return state;
+  };
+
+  it("keeps the pre-play state so a finish applied in place is still detected", () => {
+    const state = nearWin();
+    const previous = snapshotForFinish(state);
+    const game = Game.from(state, []);
+
+    game.playCard("p1", "win");
+
+    expect(previous.status).toBe("playing");
+    expect(game.getState().status).toBe("finished");
+    expect(planGameFinish(previous, game.getState()).shouldRecordFinish).toBe(true);
+  });
+
+  it("would miss the finish without the copy (Game mutates the state object it was given)", () => {
+    const state = nearWin();
+    const aliased = state;
+    const game = Game.from(state, []);
+
+    game.playCard("p1", "win");
+
+    // 写しを取らないと「前」も「後」も finished になり、終了を検出できない。
+    expect(aliased.status).toBe("finished");
+    expect(planGameFinish(aliased, game.getState()).shouldRecordFinish).toBe(false);
   });
 });
 
