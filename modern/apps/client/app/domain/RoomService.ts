@@ -18,16 +18,33 @@ export class RoomService {
     return room;
   }
 
+  /**
+   * 待機中の退出。同じトランザクションで次の 3 つを行う。
+   *
+   * 1. 参加行を削除
+   * 2. 0 人になったら部屋を削除（games / game_events / room_players は CASCADE）
+   * 3. ホストが抜けたら、参加順（joined_at 昇順）の先頭へオーナーを移譲
+   *
+   * 退出者の画面はロビーへ戻す（`redirect` を throw する）。
+   */
   async leaveRoomByPublicId(roomPublicId: string, playerId: string) {
     await this.rooms.transaction(async (tx) => {
       const roomRepo = new RoomRepository(tx);
       const room = await roomRepo.getRoomByIdentifier(roomPublicId);
       if (!room) return;
 
-      await roomRepo.leaveRoom(room.id, playerId);
-      const stillHasPlayers = await roomRepo.hasAnyPlayers(room.id);
-      if (!stillHasPlayers) {
+      const wasSeatOwner = await roomRepo.removePlayer(room.id, playerId);
+      const remaining = await roomRepo.listRoomPlayers(room.id);
+
+      if (remaining.length === 0) {
         await roomRepo.deleteRoomById(room.id);
+        return;
+      }
+
+      // 席の is_owner が壊れていても、rooms.owner_player_id が退出者なら移譲する。
+      if (wasSeatOwner || room.ownerPlayerId === playerId) {
+        const next = remaining[0];
+        if (next) await roomRepo.assignOwner(room.id, next.playerId);
       }
     });
 

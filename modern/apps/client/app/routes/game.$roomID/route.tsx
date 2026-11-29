@@ -1,6 +1,6 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Form, Link, data, href, useNavigation, useRevalidator, useSubmit } from "react-router";
+import { Form, data, href, redirect, useNavigation, useRevalidator, useSubmit } from "react-router";
 import { CardFlight, type FlightSpec } from "../../components/game/CardFlight";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
@@ -107,6 +107,14 @@ export async function action(args: Route.ActionArgs) {
   const intent = String(form.get("intent") ?? "");
 
   const gameService = new GameService(dbClient);
+
+  // 退出: 対戦中の離脱は状態（不戦勝・手番送り）とイベントに残してからロビーへ戻す。
+  // 確認ダイアログは画面側で出す（待機室の退出は確認なし）。
+  if (intent === "leave_room") {
+    await gameService.leaveGame(roomPublicId, me.playerId);
+    throw redirect("/");
+  }
+
   try {
     if (intent === "draw") {
       await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw" });
@@ -235,6 +243,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const suppressClickRef = useRef(false);
   const [optimistic, setOptimistic] = useState<{ removedId: string; top: GameCard } | null>(null);
   const [everLoaded, setEverLoaded] = useState(Boolean(game));
+  // 対戦中の退出は確認ダイアログを挟む（待機室の退出は確認なし）。
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  // 「〈名前〉が退出しました」は状態の差分で出し、6秒で自動的に消す。
+  const [leaveNotice, setLeaveNotice] = useState<{ playerId: string; displayName: string } | null>(
+    null,
+  );
 
   const actionError =
     actionData && typeof actionData === "object" && "error" in actionData
@@ -704,11 +718,27 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     }
   }, [game?.state, actionData, navigation.state, actionError, hand, selectedCardId, targetCardId]);
 
-  // Esc はキャンセル。2ステップ目の Esc は相手選択に戻る（選択は破棄しない）。
+  // 退出通知: 状態に載っている「直近の退出者」が変わったときだけ出す（見ている本人は除く）。
+  useEffect(() => {
+    const left = state?.lastLeft ?? null;
+    if (!left || left.playerId === me.playerId) {
+      setLeaveNotice(null);
+      return;
+    }
+    setLeaveNotice({ playerId: left.playerId, displayName: left.displayName });
+    const timer = window.setTimeout(() => setLeaveNotice(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [state?.lastLeft?.playerId, state?.lastLeft?.displayName, me.playerId]);
+
+  // Esc はキャンセル。確認ダイアログが開いていればそれを閉じる。
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (confirmLeave) {
+        setConfirmLeave(false);
+        return;
+      }
       if (drag || dragStartRef.current) {
         // 掴んだまま Esc を押したら、その pointerup では出さない。
         dragStartRef.current = null;
@@ -721,7 +751,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drag, targetCardId, targetPlayerId, selectedCardId]);
+  }, [confirmLeave, drag, targetCardId, targetPlayerId, selectedCardId]);
 
   const deckEmpty = table.deckCount === 0;
   const discardEmpty = table.discardCount === 0;
@@ -782,12 +812,21 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             >
               ルール
             </button>
-            <Link
-              to={href("/")}
+            <button
+              type="button"
+              onClick={() => {
+                // 対戦が終わっている／始まっていないときは確認しない（失うものが無い）。
+                if (!game || result.isOver) {
+                  submit({ intent: "leave_room" }, { method: "post" });
+                  return;
+                }
+                setConfirmLeave(true);
+              }}
+              data-testid="leave-button"
               className="inline-flex h-[38px] w-[110px] items-center justify-center rounded-btn border border-table-border text-[13px] font-medium text-table-ink hover:bg-table-pill"
             >
               退出
-            </Link>
+            </button>
           </div>
         </header>
         <div className="mx-auto w-full max-w-[1440px] px-12">
@@ -1465,6 +1504,69 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               >
                 閉じる
               </button>
+            </div>
+          </div>
+        ) : null}
+
+        {leaveNotice ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="leave-notice"
+            className="absolute right-12 top-[96px] z-40 flex items-center gap-2 rounded-btn border border-table-border bg-table-panel px-4 py-2"
+          >
+            <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
+              LEAVE
+            </span>
+            <p className="text-[13px] text-table-ink">
+              {leaveNotice.displayName} さんが退出しました
+            </p>
+          </div>
+        ) : null}
+
+        {confirmLeave ? (
+          <div
+            className="absolute inset-0 z-[60] flex items-center justify-center"
+            style={{ background: "rgba(11, 26, 23, 0.72)" }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="leave-confirm-title"
+              aria-describedby="leave-confirm-detail"
+              data-testid="leave-confirm"
+              className="w-[460px] rounded-panel border border-table-border bg-table-panel px-8 py-7"
+            >
+              <h2 id="leave-confirm-title" className="text-[20px] font-bold text-table-ink">
+                退出しますか？
+              </h2>
+              <p
+                id="leave-confirm-detail"
+                className="mt-3 text-[13px] leading-relaxed text-table-ink-muted"
+              >
+                退出すると負けになります。よろしいですか？
+              </p>
+              <div className="mt-6 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmLeave(false)}
+                  data-testid="leave-cancel"
+                  className="h-[40px] rounded-btn border border-table-border px-4 text-[13px] font-medium text-table-ink hover:bg-table-pill"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmLeave(false);
+                    submit({ intent: "leave_room" }, { method: "post" });
+                  }}
+                  data-testid="leave-confirm-ok"
+                  className="h-[40px] rounded-btn bg-table-accent px-5 text-[13px] font-bold text-table-accent-ink hover:brightness-105"
+                >
+                  退出する
+                </button>
+              </div>
             </div>
           </div>
         ) : null}

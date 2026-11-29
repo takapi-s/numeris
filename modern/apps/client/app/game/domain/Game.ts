@@ -9,12 +9,16 @@ function normalizeState(state: GameState): GameState {
     drawReason?: DrawReason | null;
     stalledTurns?: number;
     hasDrawnThisTurn?: boolean;
+    lastLeft?: { playerId: string; displayName: string } | null;
+    finishReason?: "player_left" | null;
   };
   legacyState.status ??= "playing";
   legacyState.winnerPlayerId ??= null;
   legacyState.drawReason ??= null;
   legacyState.stalledTurns ??= 0;
   legacyState.hasDrawnThisTurn ??= false;
+  legacyState.lastLeft ??= null;
+  legacyState.finishReason ??= null;
   return legacyState;
 }
 
@@ -295,5 +299,7 @@ export function makeInitialState(args: {
     drawReason: null,
     stalledTurns: 0,
     hasDrawnThisTurn: false,
+    lastLeft: null,
+    finishReason: null,
   };
 }

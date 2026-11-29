@@ -5,10 +5,13 @@ import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import { Game, makeInitialState } from "../game/domain/Game";
 import type { GameCard, GameState } from "../game/domain/GameState";
 import { isGameOverState, planGameFinish } from "../game/domain/gameFinish";
+import { applyPlayerLeave } from "../game/domain/playerLeave";
 import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
 import { AbilityRepository } from "./repositories/AbilityRepository";
+import { RoomRepository } from "./repositories/RoomRepository";
 import { roomIdentifierCondition } from "./roomLookup";
+import type { DrizzleDB } from "./types";
 
 /** 固定デッキのテンプレート slug。デッキ選択 UI は廃止し、全員この1種類で対戦する。 */
 export const FIXED_DECK_SLUG = "normal";
@@ -98,20 +101,22 @@ export class GameService {
             WHERE dta.deck_template_id = dt.id) AS deck_abilities
       `);
 
-      const bundle = (bundleRows as unknown as Array<{
-        room: { id: number; selectedDeckId: string | null } | null;
-        players: Array<{ playerId: string; displayName: string; isOwner: boolean }>;
-        abilities: Array<{
-          name: string;
-          title: string;
-          canPlayRule: unknown;
-          onPlayEffects: unknown;
-          traitEffects: unknown;
-        }>;
-        deck_template: { id: string } | null;
-        deck_cards: Array<{ count: number; color: string; number: number }>;
-        deck_abilities: Array<{ abilityName: string; count: number }>;
-      }>)[0];
+      const bundle = (
+        bundleRows as unknown as Array<{
+          room: { id: number; selectedDeckId: string | null } | null;
+          players: Array<{ playerId: string; displayName: string; isOwner: boolean }>;
+          abilities: Array<{
+            name: string;
+            title: string;
+            canPlayRule: unknown;
+            onPlayEffects: unknown;
+            traitEffects: unknown;
+          }>;
+          deck_template: { id: string } | null;
+          deck_cards: Array<{ count: number; color: string; number: number }>;
+          deck_abilities: Array<{ abilityName: string; count: number }>;
+        }>
+      )[0];
 
       const room = bundle?.room ?? null;
       if (!room) throw new Response("Room not found", { status: 404 });
@@ -249,42 +254,36 @@ export class GameService {
       try {
         if (intent.type === "draw") {
           game.draw(actorPlayerId, 1);
-          await tx
-            .insert(gameEvents)
-            .values({
-              roomId: room.id,
-              gameId: row.id,
-              type: "card_drawn",
-              payload: { actorPlayerId },
-            });
+          await tx.insert(gameEvents).values({
+            roomId: room.id,
+            gameId: row.id,
+            type: "card_drawn",
+            payload: { actorPlayerId },
+          });
         } else if (intent.type === "pass") {
           game.pass(actorPlayerId);
-          await tx
-            .insert(gameEvents)
-            .values({
-              roomId: room.id,
-              gameId: row.id,
-              type: "turn_passed",
-              payload: { actorPlayerId },
-            });
+          await tx.insert(gameEvents).values({
+            roomId: room.id,
+            gameId: row.id,
+            type: "turn_passed",
+            payload: { actorPlayerId },
+          });
         } else {
           game.playCard(actorPlayerId, intent.cardId, {
             targetCardId: intent.targetCardId,
             targetPlayerId: intent.targetPlayerId,
           });
-          await tx
-            .insert(gameEvents)
-            .values({
-              roomId: room.id,
-              gameId: row.id,
-              type: "card_played",
-              payload: {
-                actorPlayerId,
-                cardId: intent.cardId,
-                targetCardId: intent.targetCardId,
-                targetPlayerId: intent.targetPlayerId,
-              },
-            });
+          await tx.insert(gameEvents).values({
+            roomId: room.id,
+            gameId: row.id,
+            type: "card_played",
+            payload: {
+              actorPlayerId,
+              cardId: intent.cardId,
+              targetCardId: intent.targetCardId,
+              targetPlayerId: intent.targetPlayerId,
+            },
+          });
         }
       } catch (error) {
         // ルール違反は 500 ではなく 400 で返し、画面に理由を出せるようにする。
@@ -308,6 +307,79 @@ export class GameService {
       }
 
       return nextState;
+    });
+  }
+
+  /**
+   * 対戦中（または終了後）の退出。ロビーへ戻す判断は route 側が行う。
+   *
+   * - 対戦が進行中で、退出者が参加者なら `applyPlayerLeave` を適用する
+   *   （残り 1 人 → 不戦勝で終了、3 人以上 → 手番を飛ばして続行）
+   * - 退出は `game_events.player_left` に残す。終了した場合は `game_finished` も記録する
+   * - 参加行を削除し、0 人なら部屋を削除、ホストなら次の参加者へオーナーを移譲
+   */
+  async leaveGame(roomPublicId: string, playerId: string): Promise<void> {
+    await this.dbClient.transaction(async (tx) => {
+      const roomRows = await tx
+        .select({ id: rooms.id, ownerPlayerId: rooms.ownerPlayerId })
+        .from(rooms)
+        .where(roomIdentifierCondition(roomPublicId))
+        .limit(1);
+      const room = roomRows[0];
+      if (!room) return;
+
+      const gameRows = await tx
+        .select({ id: games.id, state: games.state })
+        .from(games)
+        .where(eq(games.roomId, room.id))
+        .limit(1);
+      const game = gameRows[0];
+
+      if (game) {
+        const previous = game.state as GameState;
+        const leave = applyPlayerLeave(previous, playerId);
+
+        if (leave) {
+          await tx.update(games).set({ state: leave.state }).where(eq(games.id, game.id));
+          await tx.insert(gameEvents).values({
+            roomId: room.id,
+            gameId: game.id,
+            type: "player_left",
+            payload: { playerId, displayName: leave.displayName, wasPlaying: true },
+          });
+
+          const finish = planGameFinish(previous, leave.state);
+          if (finish.shouldRecordFinish && finish.roomStatus && finish.payload) {
+            await tx.update(rooms).set({ status: finish.roomStatus }).where(eq(rooms.id, room.id));
+            await tx.insert(gameEvents).values({
+              roomId: room.id,
+              gameId: game.id,
+              type: "game_finished",
+              payload: finish.payload,
+            });
+          }
+        } else {
+          // 終了済み・観戦者・退出済み: 対戦状態は変えず、退出だけ記録する。
+          await tx.insert(gameEvents).values({
+            roomId: room.id,
+            gameId: game.id,
+            type: "player_left",
+            payload: { playerId, wasPlaying: false },
+          });
+        }
+      }
+
+      const roomRepo = new RoomRepository(tx as unknown as DrizzleDB);
+      const wasSeatOwner = await roomRepo.removePlayer(room.id, playerId);
+      const remaining = await roomRepo.listRoomPlayers(room.id);
+      if (remaining.length === 0) {
+        await roomRepo.deleteRoomById(room.id);
+        return;
+      }
+      if (wasSeatOwner || room.ownerPlayerId === playerId) {
+        const next = remaining[0];
+        if (next) await roomRepo.assignOwner(room.id, next.playerId);
+      }
     });
   }
 }

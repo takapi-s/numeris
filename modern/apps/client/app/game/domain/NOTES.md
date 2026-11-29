@@ -40,7 +40,8 @@ legacy を正とし、modern 側で意図的に変えた点だけをここに残
 
 | 項目 | legacy | modern | 採否 |
 |---|---|---|---|
-| 再接続・切断 | `onDisconnect` で `disconnect` 状態にし、ルームへ戻す | 未実装 | 未着手（Supabase Presence 実装時に再検討） |
+| 再接続・切断 | `onDisconnect` で `disconnect` 状態にし、ルームへ戻す | 未実装（明示的な「退出」のみ） | 未着手（Supabase Presence 実装時に再検討）。タブを閉じただけでは退出にならない |
+| 明示的な退出（退出ボタン） | 退出ボタンは無い。`onDisconnect` で `rooms/{id}/players/{pid}` を消し、`gameState="disconnect"` にする | `intent=leave_room` で退出。2人（残り1人）= 不戦勝で `finished`、3人以上 = 退出者を手番から外し手札を捨て札へ戻して続行。`game_events` に `player_left` / `game_finished`（`reason: "player_left"`）を記録 | **modern で追加**。ルール（勝者判定・再シャッフル・手番順）には影響しない。退出の順序で手番を飛ばす点だけ人数別の決めごとを持つ |
 | ターン制限時間 | `setTimer(20)` のカウントダウン | 未実装 | 未着手 |
 | 永続化 | Firebase Realtime Database | Postgres (`games.state` に JSONB) | アーキテクチャ差異。ルールには影響しない |
 | 終了の通知 | `rooms/{id}/gameState="win"` と `rooms/{id}/winner` のみ（イベントログは無い） | 上記に加えて `rooms.status="finished"` と `game_events` の `game_finished`（payload: `{ status, winnerPlayerId }`）を記録 | **modern で追加**。`rooms` に `waiting`/`in_game`/`finished` の列挙があり、ルーム一覧とイベント欄に終了を反映する必要があるため。ルール（勝者判定・再シャッフル・手番順）には影響しない |
@@ -48,6 +49,6 @@ legacy を正とし、modern 側で意図的に変えた点だけをここに残
 
 ## 未対応として残している点
 
-- `disconnect` 相当（切断検知）
+- `disconnect` 相当（切断検知）。**画面を閉じただけでは退出にならず、参加行と部屋が残る**（「退出」ボタンで抜ける運用）
 - ターン制限時間とタイムアウト時の自動パス
 - 山札再シャッフル時に「捨て札の上カードを残す」UNO 公式寄りの挙動（legacy が採用していないため入れていない）

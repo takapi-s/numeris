@@ -48,7 +48,32 @@ describe("planGameFinish", () => {
 
     expect(plan.shouldRecordFinish).toBe(true);
     expect(plan.roomStatus).toBe("finished");
-    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p2", drawReason: null });
+    expect(plan.payload).toEqual({
+      status: "finished",
+      winnerPlayerId: "p2",
+      drawReason: null,
+      reason: null,
+    });
+  });
+
+  it("records a leave finish as a walkover (reason: player_left)", () => {
+    const previous = stateFor();
+    const next = stateFor();
+    next.status = "finished";
+    next.winnerPlayerId = "p2";
+    next.finishReason = "player_left";
+    next.lastLeft = { playerId: "p1", displayName: "One" };
+
+    const plan = planGameFinish(previous, next);
+
+    expect(plan.shouldRecordFinish).toBe(true);
+    expect(plan.roomStatus).toBe("finished");
+    expect(plan.payload).toEqual({
+      status: "finished",
+      winnerPlayerId: "p2",
+      drawReason: null,
+      reason: "player_left",
+    });
   });
 
   it("records a draw with a null winner", () => {
@@ -61,7 +86,12 @@ describe("planGameFinish", () => {
 
     expect(plan.shouldRecordFinish).toBe(true);
     expect(plan.roomStatus).toBe("finished");
-    expect(plan.payload).toEqual({ status: "draw", winnerPlayerId: null, drawReason: null });
+    expect(plan.payload).toEqual({
+      status: "draw",
+      winnerPlayerId: null,
+      drawReason: null,
+      reason: null,
+    });
   });
 
   it("does not record a second finish when the game was already over", () => {
@@ -91,6 +121,11 @@ describe("planGameFinish", () => {
     const plan = planGameFinish(legacyPrevious, next);
 
     expect(plan.shouldRecordFinish).toBe(true);
-    expect(plan.payload).toEqual({ status: "finished", winnerPlayerId: "p1", drawReason: null });
+    expect(plan.payload).toEqual({
+      status: "finished",
+      winnerPlayerId: "p1",
+      drawReason: null,
+      reason: null,
+    });
   });
 });

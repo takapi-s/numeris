@@ -35,4 +35,8 @@ export type GameState = {
   stalledTurns?: number;
   /** このターンに任意ドローを済ませたか。1 ターン 1 回の制限に使う。 */
   hasDrawnThisTurn?: boolean;
+  /** 直近に退出したプレイヤー。残った人の画面に「〈名前〉が退出しました」を出すために持つ。 */
+  lastLeft?: { playerId: string; displayName: string } | null;
+  /** 終了理由。`player_left` は退出による不戦勝（勝者は残ったプレイヤー）。 */
+  finishReason?: "player_left" | null;
 };

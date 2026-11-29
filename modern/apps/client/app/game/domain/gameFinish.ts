@@ -18,7 +18,13 @@ export type GameFinishPlan = {
   /** `game_finished` を記録し、ルームを finished にすべきか。 */
   shouldRecordFinish: boolean;
   roomStatus: "finished" | null;
-  payload: { status: GameStatus; winnerPlayerId: string | null; drawReason: string | null } | null;
+  payload: {
+    status: GameStatus;
+    winnerPlayerId: string | null;
+    drawReason: string | null;
+    /** 終了理由。`player_left` は退出による不戦勝。通常の上がりは null。 */
+    reason: "player_left" | null;
+  } | null;
 };
 
 /**
@@ -46,6 +52,7 @@ export function planGameFinish(
       status: nextStatus,
       winnerPlayerId: next.winnerPlayerId ?? null,
       drawReason: next.drawReason ?? null,
+      reason: next.finishReason === "player_left" ? "player_left" : null,
     },
   };
 }

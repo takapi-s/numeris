@@ -1,6 +1,6 @@
 import { db } from "@packages/db/client.server";
 import { roomPlayers, rooms } from "@packages/db/schemas";
-import { desc, inArray } from "drizzle-orm";
+import { desc, inArray, ne } from "drizzle-orm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Form, Link, data, href, redirect, useRevalidator } from "react-router";
 import { Button } from "../components/ui/Button";
@@ -37,6 +37,15 @@ export async function loader(args: Route.LoaderArgs) {
     await new DeckService(new DeckRepository(dbClient)).ensureStarterDeck(me.playerId);
   }
 
+  // ロビーを開いたときに残骸（0人の部屋・24時間より古い部屋）を掃除する。
+  // 1 ステートメントの DELETE なので読み取りのたびに走らせても軽い。
+  // 掃除に失敗しても一覧は返す（掃除の失敗でロビーを 500 にしない）。
+  try {
+    await new RoomRepository(dbClient).purgeStaleRooms();
+  } catch (error) {
+    console.error("Failed to purge stale rooms", error);
+  }
+
   const roomRows = await dbClient
     .select({
       id: rooms.id,
@@ -46,6 +55,8 @@ export async function loader(args: Route.LoaderArgs) {
       createdAt: rooms.createdAt,
     })
     .from(rooms)
+    // 終了した部屋は一覧に出さない（DB には残る。0人・24時間超は下の掃除で消える）。
+    .where(ne(rooms.status, "finished"))
     .orderBy(desc(rooms.createdAt))
     .limit(50);
 
@@ -61,12 +72,15 @@ export async function loader(args: Route.LoaderArgs) {
     }
   }
 
-  const summaries: RoomSummary[] = roomRows.map((r) => ({
-    publicId: String(r.publicId),
-    code: String(r.code ?? r.publicId),
-    status: r.status,
-    players: playersByRoomId.get(r.id) ?? 0,
-  }));
+  const summaries: RoomSummary[] = roomRows
+    .map((r) => ({
+      publicId: String(r.publicId),
+      code: String(r.code ?? r.publicId),
+      status: r.status,
+      players: playersByRoomId.get(r.id) ?? 0,
+    }))
+    // 0 人の部屋は掃除で消えるが、掃除とこの読み取りの間に 0 人になった場合も出さない。
+    .filter((room) => room.players > 0);
 
   return { rooms: summaries, me };
 }

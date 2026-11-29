@@ -75,12 +75,14 @@ export class RoomRepository {
                  selected_deck_id AS "selectedDeckId"
           FROM r
         `);
-        const created = (rows as unknown as Array<{
-          id: number;
-          publicId: string;
-          code: string;
-          selectedDeckId: string | null;
-        }>)[0];
+        const created = (
+          rows as unknown as Array<{
+            id: number;
+            publicId: string;
+            code: string;
+            selectedDeckId: string | null;
+          }>
+        )[0];
         return created ?? null;
       } catch (error) {
         const isDuplicateCode = (error as { code?: string } | null)?.code === "23505";
@@ -166,7 +168,11 @@ export class RoomRepository {
     if ((rows as unknown as unknown[]).length > 0) return;
 
     // ここから下は失敗経路のみ（追加の往復は 2 回まで）。
-    const exists = await this.db.select({ id: rooms.id }).from(rooms).where(eq(rooms.id, roomId)).limit(1);
+    const exists = await this.db
+      .select({ id: rooms.id })
+      .from(rooms)
+      .where(eq(rooms.id, roomId))
+      .limit(1);
     if (!exists[0]) throw new Response("Room not found", { status: 404 });
     const count = await this.countRoomPlayers(roomId);
     if (count >= MAX_ROOM_PLAYERS) {
@@ -175,10 +181,50 @@ export class RoomRepository {
     throw new Response("Failed to join room", { status: 500 });
   }
 
-  async leaveRoom(roomId: number, playerId: string) {
-    await this.db
+  /**
+   * 参加行を削除し、削除した行がオーナーだったかを返す。
+   * 退出処理は「削除 → 残り人数 → オーナー移譲」の順で同じトランザクション内で行う。
+   */
+  async removePlayer(roomId: number, playerId: string) {
+    const rows = await this.db
       .delete(roomPlayers)
-      .where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)));
+      .where(and(eq(roomPlayers.roomId, roomId), eq(roomPlayers.playerId, playerId)))
+      .returning({ isOwner: roomPlayers.isOwner });
+    return rows[0]?.isOwner ?? false;
+  }
+
+  /**
+   * オーナーを移譲する。`rooms.owner_player_id` と `room_players.is_owner` を必ず同時に更新し、
+   * 1 部屋にオーナーが 2 人（または 0 人）にならないようにする。
+   */
+  async assignOwner(roomId: number, playerId: string) {
+    await this.db.execute(sql`
+      UPDATE rooms SET owner_player_id = ${playerId}::uuid WHERE id = ${roomId}::int
+    `);
+    await this.db.execute(sql`
+      UPDATE room_players
+      SET is_owner = (player_id = ${playerId}::uuid)
+      WHERE room_id = ${roomId}::int
+        AND is_owner IS DISTINCT FROM (player_id = ${playerId}::uuid)
+    `);
+  }
+
+  /**
+   * 残骸ルームを掃除する（ロビー読み込み時に 1 ステートメントで実行）。
+   *
+   * - 参加者 0 人（waiting / in_game / finished を問わない）
+   * - 作成から 24 時間を超えた部屋（状態を問わない。放置された対戦もここで消える）
+   *
+   * 部屋を消すと games / game_events / room_players は FK の CASCADE で一緒に消える。
+   */
+  async purgeStaleRooms() {
+    const rows = await this.db.execute(sql`
+      DELETE FROM rooms r
+      WHERE r.created_at < now() - interval '24 hours'
+         OR NOT EXISTS (SELECT 1 FROM room_players rp WHERE rp.room_id = r.id)
+      RETURNING r.id
+    `);
+    return (rows as unknown as unknown[]).length;
   }
 
   async isRoomOwner(roomId: number, playerId: string) {

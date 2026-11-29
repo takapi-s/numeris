@@ -21,6 +21,8 @@ export type GameResultView = {
   headline: string | null;
   detail: string | null;
   drawReason: "simultaneous" | "deadlock" | null;
+  /** 終了理由。`player_left` は退出による不戦勝。 */
+  finishReason: "player_left" | null;
   /** 終了後に次にやることを伝える1行。 */
   nextAction: string | null;
 };
@@ -79,6 +81,7 @@ export function describeGameResult(
       headline: null,
       detail: "対戦相手が揃ったら開始してください。",
       drawReason: null,
+      finishReason: null,
       nextAction: null,
     };
   }
@@ -88,8 +91,40 @@ export function describeGameResult(
   const winnerPlayerId = status === "finished" ? normalized.winnerPlayerId : null;
   const winnerDisplayName = displayNameOf(normalized, winnerPlayerId);
   const isViewerWinner = Boolean(winnerPlayerId) && winnerPlayerId === viewerPlayerId;
+  const finishReason = normalized.finishReason === "player_left" ? "player_left" : null;
 
   if (status === "finished") {
+    // 退出による不戦勝は「誰が抜けたか」を出して、勝ちの理由を分かるようにする。
+    if (finishReason === "player_left") {
+      const leftName = normalized.lastLeft?.displayName ?? "プレイヤー";
+      const headline = isViewerWinner
+        ? `${leftName} さんが退出したため、あなたの勝ちです`
+        : winnerDisplayName
+          ? `${winnerDisplayName} さんの勝ちです`
+          : "対戦が終了しました";
+      const detail = isViewerWinner
+        ? `${leftName} さんが退出しました。残った人の不戦勝でゲームは終了しました。`
+        : winnerDisplayName
+          ? `${leftName} さんが退出しました。${winnerDisplayName} さんの不戦勝です。`
+          : `${leftName} さんが退出しました。残った人の不戦勝でゲームは終了しました。`;
+      return {
+        status,
+        statusLabel: STATUS_LABEL[status],
+        tone: STATUS_TONE[status],
+        badge: isViewerWinner ? "WIN" : "LOSE",
+        canAct: false,
+        isOver: true,
+        winnerPlayerId,
+        winnerDisplayName,
+        isViewerWinner,
+        headline,
+        detail,
+        drawReason: null,
+        finishReason,
+        nextAction: "ルームに戻ると、もう一度対戦を始められます。",
+      };
+    }
+
     // 勝者IDがあっても players に居ない（退出など）ことがあるので、名前解決できない場合を分ける。
     const headline = isViewerWinner
       ? "あなたの勝ちです"
@@ -114,6 +149,7 @@ export function describeGameResult(
       headline,
       detail,
       drawReason: null,
+      finishReason: null,
       nextAction: "ルームに戻ると、もう一度対戦を始められます。",
     };
   }
@@ -138,6 +174,7 @@ export function describeGameResult(
         headline: "同時上がりで引き分け",
         detail: `あなたと${partners}さんが同じタイミングで手札0枚になりました。勝者は決まりません。`,
         drawReason: reason,
+        finishReason: null,
         nextAction: "勝者は出ません。ルームに戻って次の対戦を始めてください。",
       };
     }
@@ -155,6 +192,7 @@ export function describeGameResult(
       headline: "これ以上進めないため引き分け",
       detail: "全員が出せるカードを持たず、山札も捨て札も空でした。1周した時点で終了しました。",
       drawReason: reason,
+      finishReason: null,
       nextAction: "勝者は出ません。ルームに戻って次の対戦を始めてください。",
     };
   }
@@ -172,6 +210,7 @@ export function describeGameResult(
     headline: null,
     detail: null,
     drawReason: null,
+    finishReason: null,
     nextAction: null,
   };
 }

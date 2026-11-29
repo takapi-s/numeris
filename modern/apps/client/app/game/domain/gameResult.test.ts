@@ -136,4 +136,31 @@ describe("describeGameResult", () => {
     expect(view.canAct).toBe(true);
     expect(view.isOver).toBe(false);
   });
+
+  it("explains a win caused by the opponent leaving (walkover)", () => {
+    const state = stateFor();
+    state.status = "finished";
+    state.winnerPlayerId = "p2";
+    state.finishReason = "player_left";
+    state.lastLeft = { playerId: "p1", displayName: "One" };
+
+    const view = describeGameResult(state, "p2");
+
+    expect(view.isViewerWinner).toBe(true);
+    expect(view.badge).toBe("WIN");
+    expect(view.finishReason).toBe("player_left");
+    expect(view.headline).toBe("One さんが退出したため、あなたの勝ちです");
+    expect(view.detail).toContain("不戦勝");
+  });
+
+  it("keeps the normal finish wording when nobody left", () => {
+    const state = stateFor();
+    state.status = "finished";
+    state.winnerPlayerId = "p2";
+
+    const view = describeGameResult(state, "p1");
+
+    expect(view.finishReason).toBeNull();
+    expect(view.headline).toBe("Two さんの勝ちです");
+  });
 });
