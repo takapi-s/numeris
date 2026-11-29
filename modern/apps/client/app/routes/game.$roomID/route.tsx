@@ -31,6 +31,12 @@ import {
   prefersReducedMotion,
 } from "../../game/domain/animation";
 import { dropTargetFor, isDragStarted, isOverDropZone } from "../../game/domain/dragPlay";
+import {
+  type HandDrawFlight,
+  detectHandIncreases,
+  planHandDrawFlights,
+  planOpponentDrawFlights,
+} from "../../game/domain/drawFlights";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
@@ -208,6 +214,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   // 飛翔（引く・配布・出札）はすべて flights に積み、CardFlight が1枚ずつ描く。
   const [flights, setFlights] = useState<FlightSpec[]>([]);
   const flightSeq = useRef(0);
+  // 同時に走っている飛翔の枚数（上限判定用。state を依存に入れると差分検出が再実行される）。
+  const inFlightRef = useRef(0);
+  // 手動ドローで積んだ飛翔の枚数と時刻（状態が届くまで二重に積まない）。
+  const manualDrawRef = useRef<{ count: number; at: number }>({ count: 0, at: 0 });
+  // 能力ドローの発車待ちタイマー（アンマウント時に畳む）。
+  const drawTimersRef = useRef<number[]>([]);
   // 引く: 山札→手札の飛翔と着地。
   const [deckPress, setDeckPress] = useState(false);
   const [deckPressTick, setDeckPressTick] = useState(0);
@@ -338,12 +350,14 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     (spec: Omit<FlightSpec, "key" | "onDone"> & { onDone: () => void }) => {
       flightSeq.current += 1;
       const key = flightSeq.current;
+      inFlightRef.current += 1;
       setFlights((cur) => [
         ...cur,
         {
           ...spec,
           key,
           onDone: () => {
+            inFlightRef.current = Math.max(0, inFlightRef.current - 1);
             setFlights((rest) => rest.filter((f) => f.key !== key));
             spec.onDone();
           },
@@ -389,6 +403,15 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     setDeckPress(true);
     window.setTimeout(() => setDeckPress(false), ANIM.deckPress);
     setDeckOverride(Math.max(0, table.deckCount - 1));
+    // 手動ドローは押した時点で飛翔を積む。状態が届いたときに能力ドローの差分として
+    // 二重に積まないよう、ここで枚数を記録しておく（2秒で失効）。
+    manualDrawRef.current = { count: manualDrawRef.current.count + 1, at: Date.now() };
+    if (prefersReducedMotion()) {
+      // reduced-motion: 飛ばさず、状態が届いた時点でそのまま置く（飛翔0件）。
+      flightRef.current = null;
+      landingRef.current = false;
+      return;
+    }
     flightRef.current = { done: false };
     landingRef.current = false;
     addFlight({
@@ -416,6 +439,79 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       },
     });
   }, [dealing, handView.length, table.deckCount, addFlight, landDraw]);
+
+  /**
+   * 能力起点のドロー（噴火・サイクロン・光よ!!・引き直し等）: 山札 → 増えたスロットへ飛ばす。
+   * サーバーは手札を増やすだけなので、状態の差分でここから飛翔を積む。
+   * 70ms ずつずらして発車し、着地した1枚だけを手札に出す（飛んでいる間は hidden）。
+   */
+  const queueAbilityDrawFlights = useCallback(
+    (plan: HandDrawFlight[]) => {
+      const deckEl = deckTopRef.current;
+      const panelEl = handPanelRef.current;
+      if (!deckEl || !panelEl) {
+        // 山札が空（deck-empty）などで矩形が取れない → 飛ばさずにその場で出す。
+        const ids = plan.map((f) => f.id);
+        heldRef.current = heldRef.current.filter((id) => !ids.includes(id));
+        setHeldIds(heldRef.current);
+        return;
+      }
+      const panel = panelEl.getBoundingClientRect();
+      const scale = panel.width > 0 ? panel.width / 1344 : 1;
+      const originX = panel.left + panelEl.clientLeft * scale;
+      const originY = panel.top + panelEl.clientTop * scale;
+      const from = rectOf(deckEl);
+      if (!flightRef.current || flightRef.current.done) flightRef.current = { done: false };
+      for (const item of plan) {
+        const timer = window.setTimeout(() => {
+          const slot = handSlotStageRect(item.index);
+          addFlight({
+            kind: "draw",
+            from,
+            to: {
+              x: originX + slot.x * scale,
+              y: originY + slot.y * scale,
+              width: slot.width * scale,
+              height: slot.height * scale,
+            },
+            duration: drawDuration(motionPreference(prefersReducedMotion())),
+            rotate: ANIM.drawRotate,
+            arc: ANIM.drawArc,
+            face: null,
+            flipAtLand: false,
+            onDone: () => {
+              // 着地した1枚だけを手札に出す（複数枚をまとめて出さない）。
+              heldRef.current = heldRef.current.filter((id) => id !== item.id);
+              setHeldIds(heldRef.current);
+              setExpandIds((cur) => (cur.includes(item.id) ? cur : [...cur, item.id]));
+              window.setTimeout(
+                () => setExpandIds((cur) => cur.filter((id) => id !== item.id)),
+                ANIM.slotExpand + 80,
+              );
+              // 全部着地したら「飛翔中」を解除し、以降の更新を通常の差分処理へ戻す。
+              if (heldRef.current.length === 0 && flightRef.current) {
+                flightRef.current.done = true;
+                landingRef.current = true;
+                window.setTimeout(() => {
+                  landingRef.current = false;
+                }, 600);
+              }
+            },
+          });
+        }, item.delay);
+        drawTimersRef.current.push(timer);
+      }
+    },
+    [addFlight],
+  );
+
+  useEffect(
+    () => () => {
+      for (const timer of drawTimersRef.current) window.clearTimeout(timer);
+      drawTimersRef.current = [];
+    },
+    [],
+  );
 
   /** 着地待ちの捨て札が残り続けないようにする保険（飛翔が畳まれなかった場合）。 */
   const releaseStuckHold = useCallback(
@@ -540,6 +636,25 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     const prev = prevHandIds.current;
     const added = prev.length === 0 ? [] : ids.filter((id) => !prev.includes(id));
 
+    // 能力起点のドローはサーバーが手札を増やすだけなので、増えた id から飛翔を積む。
+    // 手動ドローで押下時に積んだ分は二重に積まない（保留カウンタは2秒で失効させる）。
+    const manual = manualDrawRef.current;
+    const manualPending = Date.now() - manual.at <= 2000 ? manual.count : 0;
+    const drawPlan = planHandDrawFlights({
+      addedIds: added,
+      handIds: ids,
+      manualPending,
+      reducedMotion: prefersReducedMotion(),
+      inFlight: inFlightRef.current,
+    });
+    if (drawPlan.manualConsumed > 0) {
+      manualDrawRef.current = {
+        count: Math.max(0, manual.count - drawPlan.manualConsumed),
+        at: manual.at,
+      };
+    }
+    const flyingIds = drawPlan.flights.map((f) => f.id);
+
     if (dealing) {
       // 配布中は飛翔が1枚ずつ出す。enter / expand を重ねない。
       setEnteringIds([]);
@@ -548,6 +663,13 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       heldRef.current = Array.from(new Set([...heldRef.current, ...added]));
       setHeldIds(heldRef.current);
       setEnteringIds([]);
+    } else if (flyingIds.length > 0) {
+      // 能力起点のドロー: 自分で飛翔を積む。着地まで隠す（enter は付けない）。
+      if (drawPlan.instant.length > 0) setEnteringIds(drawPlan.instant);
+      else setEnteringIds([]);
+      heldRef.current = Array.from(new Set([...heldRef.current, ...flyingIds]));
+      setHeldIds(heldRef.current);
+      queueAbilityDrawFlights(drawPlan.flights);
     } else if (added.length > 0 && flightRef.current) {
       setEnteringIds([]);
       landDraw(added);
@@ -580,6 +702,39 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     });
     const nextCounts: Record<string, number> = {};
     for (const o of opps) nextCounts[o.playerId] = o.handCount;
+
+    // 相手が引いた（能力・手動）: 山札 → 相手席の伏せ札へ飛ばす。
+    // 枚数表示は状態が先に反映されているので、発車と同時に増えて見える。
+    if (!dealing) {
+      const opponentPlan = planOpponentDrawFlights({
+        increases: detectHandIncreases(prevOppCounts.current, nextCounts),
+        reducedMotion: prefersReducedMotion(),
+        inFlight: inFlightRef.current,
+      });
+      const deckEl = deckTopRef.current;
+      if (opponentPlan.flights.length > 0 && deckEl) {
+        const deckRect = rectOf(deckEl);
+        for (const item of opponentPlan.flights) {
+          const timer = window.setTimeout(() => {
+            const seatEl = seatRefs.current.get(item.playerId);
+            if (!seatEl) return;
+            const cardsEl = seatEl.querySelector('[data-testid="seat-cards"]') ?? seatEl;
+            addFlight({
+              kind: "opponentDraw",
+              from: deckRect,
+              to: rectOf(cardsEl),
+              duration: drawDuration(motionPreference(prefersReducedMotion())),
+              rotate: ANIM.drawRotate,
+              arc: ANIM.drawArc,
+              face: null,
+              flipAtLand: false,
+              onDone: () => {},
+            });
+          }, item.delay);
+          drawTimersRef.current.push(timer);
+        }
+      }
+    }
     prevOppCounts.current = nextCounts;
 
     // 捨て札の top が変わった → 出札なら飛翔の着地で新しい top を確定する。
@@ -606,7 +761,16 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         else flashDiscard();
       }
     }
-  }, [state, me.playerId, dealing, flashDiscard, startOpponentFlight, landDraw]);
+  }, [
+    state,
+    me.playerId,
+    dealing,
+    flashDiscard,
+    startOpponentFlight,
+    landDraw,
+    addFlight,
+    queueAbilityDrawFlights,
+  ]);
 
   // 開始演出: 配布は 70ms 間隔で1枚ずつ、山札から手札スロット（と相手席の伏せ札）へ飛ばす。
   // 引くアニメと同じ軌道・同じ 200ms。飛び終わった枚数だけ手札に置き、山札は1枚ごとに沈める。

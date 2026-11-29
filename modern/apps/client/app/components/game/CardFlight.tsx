@@ -9,8 +9,9 @@ import { PlayingCard } from "./PlayingCard";
  * - deal: 開始配布（山札 → 手札スロット / 相手席）
  * - play: 自分の出札（手札 → 捨て札）
  * - opponent: 相手の出札（相手席 → 捨て札、着地で表を向く）
+ * - opponentDraw: 相手が引いた（山札 → 相手席の伏せ札）
  */
-export type FlightKind = "draw" | "deal" | "play" | "opponent";
+export type FlightKind = "draw" | "deal" | "play" | "opponent" | "opponentDraw";
 
 export type FlightSpec = {
   key: number;
