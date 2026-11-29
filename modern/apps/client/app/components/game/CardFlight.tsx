@@ -126,6 +126,7 @@ export function CardFlight({ spec }: { spec: FlightSpec }) {
       ref={outerRef}
       data-testid={`${spec.kind}-flight`}
       data-flight-kind={spec.kind}
+      data-flight-key={spec.key}
       data-flight-from={rectAttr(spec.from)}
       data-flight-to={rectAttr(spec.to)}
       className="pointer-events-none fixed z-[70]"
