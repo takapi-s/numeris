@@ -1,6 +1,7 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Form, Link, data, href, useNavigation, useRevalidator, useSubmit } from "react-router";
+import { CardFlight, type FlightSpec } from "../../components/game/CardFlight";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
 import { PlayingCard } from "../../components/game/PlayingCard";
@@ -20,12 +21,14 @@ import {
 import type { GameCard, GameState } from "../../game/domain/GameState";
 import {
   ANIM,
+  HAND_SLOT,
   type Rect,
+  dealTotalMs,
   drawDuration,
-  drawFlight,
+  handSlotStageRect,
   motionPreference,
-  revealDelayMs,
-  startSequenceMs,
+  playDuration,
+  prefersReducedMotion,
 } from "../../game/domain/animation";
 import { dropTargetFor, isDragStarted, isOverDropZone } from "../../game/domain/dragPlay";
 import { describeGameResult } from "../../game/domain/gameResult";
@@ -50,8 +53,11 @@ type LoaderData = {
   abilities: AbilityDefinition[];
 };
 
-/** 引くアニメの1回分。座標は viewport 基準（fixed のオーバーレイに置く）。 */
-type DrawFlight = { key: number; from: Rect; to: Rect };
+/** DOMRect → プレーンな矩形（fixed のオーバーレイへ渡す）。 */
+function rectOf(el: Element): Rect {
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, width: r.width, height: r.height };
+}
 
 export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   const roomPublicId = args.params.roomID;
@@ -191,20 +197,38 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const [dealing, setDealing] = useState(Boolean(game));
   // 配布: 0 → 1 → … → 手札枚数。setTimeout の 70ms 刻みで増やす。
   const [dealCount, setDealCount] = useState(0);
-  const [revealingIds, setRevealingIds] = useState<string[]>([]);
+  // 飛翔（引く・配布・出札）はすべて flights に積み、CardFlight が1枚ずつ描く。
+  const [flights, setFlights] = useState<FlightSpec[]>([]);
+  const flightSeq = useRef(0);
   // 引く: 山札→手札の飛翔と着地。
   const [deckPress, setDeckPress] = useState(false);
+  const [deckPressTick, setDeckPressTick] = useState(0);
   const [deckOverride, setDeckOverride] = useState<number | null>(null);
-  const [flight, setFlight] = useState<DrawFlight | null>(null);
   const [heldIds, setHeldIds] = useState<string[]>([]);
   const [expandIds, setExpandIds] = useState<string[]>([]);
   const deckTopRef = useRef<HTMLDivElement | null>(null);
   const handPanelRef = useRef<HTMLDivElement | null>(null);
-  const flightElRef = useRef<HTMLDivElement | null>(null);
   const flightRef = useRef<{ done: boolean } | null>(null);
-  const flightTimerRef = useRef<number | null>(null);
   const heldRef = useRef<string[]>([]);
   const landingRef = useRef(false);
+  // 出札の飛翔起点（手札カード・相手席）と終点（捨て札）の実測用。
+  const handCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const seatRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const discardPileRef = useRef<HTMLDivElement | null>(null);
+  const prevOppCounts = useRef<Record<string, number>>({});
+  // 直前に表示していた捨て札 top（相手の出札の飛翔元を決めるのに使う）。
+  const prevDiscardCard = useRef<GameCard | null>(null);
+  // 着地するまで捨て札を前の top のまま見せる（飛翔中に新しい top を出さない）。
+  const [discardHold, setDiscardHold] = useState<{
+    card: GameCard;
+    prevTop: GameCard | null;
+  } | null>(null);
+  // 自分の出札: どのカードが飛んでいるか／着地したか。
+  const playFlightRef = useRef<{ cardId: string; landed: boolean } | null>(null);
+  // 着地待ちの捨て札（飛翔が何らかの理由で畳まれなかったときの保険にも使う）。
+  const discardHoldRef = useRef<{ card: GameCard; prevTop: GameCard | null } | null>(null);
+  // 配布の飛翔先（相手席）を effect の依存にせず読むための鏡。
+  const opponentsRef = useRef<Array<{ playerId: string }>>([]);
   // 掴んだ位置は再描画に使わないので ref に持つ（state にすると pointermove ごとに stale になる）。
   const dragStartRef = useRef<{ id: string; startY: number } | null>(null);
   // ドラッグとして処理した直後の click を 1 回だけ捨てる（選択のトグルと二重に走らせない）。
@@ -226,11 +250,20 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   );
 
   const handView = optimistic ? hand.filter((h) => h.card.id !== optimistic.removedId) : hand;
-  // 配布中は 0 → 1 → … → 手札枚数 と増やす（最初から全枚数を描画しない）。
+  // 配布中は「着地した枚数」だけ描く（飛んでいる間はスロットに置かない）。
   const dealtHand = dealing ? handView.slice(0, dealCount) : handView;
-  // 引いた瞬間に山札の残数を減らす（楽観的）。実データが追いついたら解除する。
-  const deckCountView = deckOverride ?? table.deckCount;
-  const discardTopView = optimistic ? optimistic.top : table.discardTop;
+  const dealTotal = game ? (game.state.hands?.[me.playerId]?.length ?? 0) : 0;
+  // 引いた瞬間に山札の残数を減らす（楽観的）。配布中も1枚ずつ減らして見せる。
+  const deckCountView = dealing
+    ? table.deckCount + Math.max(0, dealTotal - dealCount)
+    : (deckOverride ?? table.deckCount);
+  // 飛翔中は前の top のまま。着地してから新しい top を確定する。
+  const discardTopView = discardHold
+    ? discardHold.prevTop
+    : optimistic
+      ? optimistic.top
+      : table.discardTop;
+  discardHoldRef.current = discardHold;
   const selected = hand.find((h) => h.card.id === selectedCardId) ?? null;
   const selectedIndex = selected ? handView.findIndex((h) => h.card.id === selected.card.id) : -1;
   const playableCount = handView.filter((h) => h.playable).length;
@@ -250,6 +283,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       return;
     }
     setOptimistic({ removedId: card.card.id, top: card.card });
+    // 手札カードの矩形 → 捨て札へ飛ばす（状態更新の前に起点を測る）。
+    startPlayFlight(card.card, card.card.id);
     submit(
       { intent: "play", cardId: card.card.id, targetCardId: "", targetPlayerId: "" },
       {
@@ -276,6 +311,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     (!requirement ||
       (requirement === "card" ? Boolean(targetCardId) : Boolean(targetPlayerId && targetCardId)));
   const opponents = table.opponents;
+  opponentsRef.current = opponents;
   const playerCount = state?.players?.length ?? 1;
 
   // Realtime: イベントが増えたら loader を取り直して盤面を更新する。
@@ -283,16 +319,37 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     if (revalidator.state === "idle") revalidator.revalidate();
   }, [revalidator]);
 
-  /** 着地: 飛翔のオーバーレイを畳み、届いた札を幅0から開く。 */
+  /** 飛翔を1枚積む（引く・配布・出札で共用）。着地したら自分で消える。 */
+  const addFlight = useCallback(
+    (spec: Omit<FlightSpec, "key" | "onDone"> & { onDone: () => void }) => {
+      flightSeq.current += 1;
+      const key = flightSeq.current;
+      setFlights((cur) => [
+        ...cur,
+        {
+          ...spec,
+          key,
+          onDone: () => {
+            setFlights((rest) => rest.filter((f) => f.key !== key));
+            spec.onDone();
+          },
+        },
+      ]);
+    },
+    [],
+  );
+
+  /** 捨て札の入れ替えを短く見せる（着地後に呼ぶ）。 */
+  const flashDiscard = useCallback(() => {
+    setDiscardAnim(true);
+    window.setTimeout(() => setDiscardAnim(false), ANIM.discardSwap + 80);
+  }, []);
+
+  /** 着地: 隠していた札を出し、幅0から開く。 */
   const landDraw = useCallback((ids: string[]) => {
-    if (flightTimerRef.current !== null) {
-      window.clearTimeout(flightTimerRef.current);
-      flightTimerRef.current = null;
-    }
     flightRef.current = null;
     heldRef.current = [];
     setHeldIds([]);
-    setFlight(null);
     if (ids.length > 0) {
       setExpandIds(ids);
       window.setTimeout(() => setExpandIds([]), ANIM.slotExpand + 80);
@@ -308,61 +365,131 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     const deckEl = deckTopRef.current;
     const panelEl = handPanelRef.current;
     if (!deckEl || !panelEl) return;
-    const from = deckEl.getBoundingClientRect();
     const panel = panelEl.getBoundingClientRect();
     // 手札パネルは 1440×900 のステージ座標で 1344 幅。実寸との比でスロット座標を出す。
     const scale = panel.width > 0 ? panel.width / 1344 : 1;
     // カードの left/top は“枠の内側”基準なので、1px の border ぶんを足す。
     const originX = panel.left + panelEl.clientLeft * scale;
     const originY = panel.top + panelEl.clientTop * scale;
-    const slotIndex = handView.length;
+    const slot = handSlotStageRect(handView.length);
     setDeckPress(true);
     window.setTimeout(() => setDeckPress(false), ANIM.deckPress);
     setDeckOverride(Math.max(0, table.deckCount - 1));
     flightRef.current = { done: false };
     landingRef.current = false;
-    setFlight({
-      key: Date.now(),
-      from: { x: from.left, y: from.top, width: from.width, height: from.height },
+    addFlight({
+      kind: "draw",
+      from: rectOf(deckEl),
       to: {
-        x: originX + (306 + slotIndex * 86) * scale,
-        y: originY + 46 * scale,
-        width: 102 * scale,
-        height: 146 * scale,
+        x: originX + slot.x * scale,
+        y: originY + slot.y * scale,
+        width: slot.width * scale,
+        height: slot.height * scale,
+      },
+      duration: drawDuration(motionPreference(prefersReducedMotion())),
+      rotate: ANIM.drawRotate,
+      arc: ANIM.drawArc,
+      face: null,
+      flipAtLand: false,
+      onDone: () => {
+        // 着地は「カードが届いた」か「飛び終わった」の遅い方に合わせる。
+        if (flightRef.current) flightRef.current.done = true;
+        landingRef.current = true;
+        window.setTimeout(() => {
+          landingRef.current = false;
+        }, 600);
+        if (heldRef.current.length > 0) landDraw(heldRef.current);
       },
     });
-  }, [dealing, handView.length, table.deckCount]);
+  }, [dealing, handView.length, table.deckCount, addFlight, landDraw]);
 
-  // 山札→手札の飛翔。着地は「カードが届いた」か「飛び終わった」の遅い方に合わせる。
-  useEffect(() => {
-    if (!flight) return;
-    const el = flightElRef.current;
-    if (!el) return;
-    // 応答が遅いときにカード裏が残り続けないよう、上限で必ず畳む。
-    flightTimerRef.current = window.setTimeout(() => {
-      if (flightRef.current) landDraw(heldRef.current);
-    }, 1200);
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    if (drawDuration(motionPreference(reduced)) === 0) {
-      flightRef.current = { done: true };
-      landingRef.current = true;
-      landDraw(heldRef.current);
+  /** 着地待ちの捨て札が残り続けないようにする保険（飛翔が畳まれなかった場合）。 */
+  const releaseStuckHold = useCallback(
+    (cardId: string) => {
+      window.setTimeout(
+        () => {
+          if (discardHoldRef.current?.card.id === cardId) {
+            setDiscardHold(null);
+            flashDiscard();
+          }
+        },
+        ANIM.play + ANIM.flipLand + 400,
+      );
+    },
+    [flashDiscard],
+  );
+
+  /**
+   * 自分の出札: 手札カードの矩形 → 捨て札パイルの矩形へ飛ばす（240ms・弧）。
+   * ドラッグ中は掴んでいる（lift 済みの）矩形がそのまま起点になる。
+   */
+  const startPlayFlight = (card: GameCard, cardId: string) => {
+    const el = handCardRefs.current.get(cardId);
+    const target = discardPileRef.current;
+    if (!el || !target) return;
+    // 着地するまで捨て札は前の top のまま見せる。
+    setDiscardHold({ card, prevTop: table.discardTop });
+    playFlightRef.current = { cardId, landed: false };
+    releaseStuckHold(cardId);
+    if (prefersReducedMotion()) {
+      // reduced-motion: 飛ばさず、その場で新しい top に確定する。
+      playFlightRef.current = null;
+      setDiscardHold(null);
+      flashDiscard();
       return;
     }
-    const anim = el.animate(drawFlight(flight.from, flight.to), {
-      duration: ANIM.draw,
-      easing: "ease-out",
-      fill: "both",
+    addFlight({
+      kind: "play",
+      from: rectOf(el),
+      to: rectOf(target),
+      duration: playDuration(motionPreference(false)),
+      rotate: ANIM.playRotate,
+      arc: ANIM.playArc,
+      face: card,
+      flipAtLand: false,
+      onDone: () => {
+        if (playFlightRef.current) playFlightRef.current.landed = true;
+        // 着地した時点で新しい top を見せる（実データは楽観値 → サーバー値で確定）。
+        // 状態が届いていれば、この時点で table.discardTop が新しい札になっている。
+        setDiscardHold(null);
+        flashDiscard();
+      },
     });
-    anim.onfinish = () => {
-      flightRef.current = { done: true };
-      landingRef.current = true;
-      window.setTimeout(() => {
-        landingRef.current = false;
-      }, 600);
-      if (heldRef.current.length > 0) landDraw(heldRef.current);
-    };
-  }, [flight, landDraw]);
+  };
+
+  /**
+   * 相手の出札: 相手席の伏せ札 → 捨て札へ飛ばし、到着で表を向ける（240ms＋200ms）。
+   */
+  const startOpponentFlight = useCallback(
+    (playerId: string, card: GameCard, prevTop: GameCard | null) => {
+      const seatEl = seatRefs.current.get(playerId);
+      const target = discardPileRef.current;
+      if (!seatEl || !target) return;
+      const cardsEl = seatEl.querySelector('[data-testid="seat-cards"]') ?? seatEl;
+      setDiscardHold({ card, prevTop });
+      releaseStuckHold(card.id);
+      if (prefersReducedMotion()) {
+        setDiscardHold(null);
+        flashDiscard();
+        return;
+      }
+      addFlight({
+        kind: "opponent",
+        from: rectOf(cardsEl),
+        to: rectOf(target),
+        duration: playDuration(motionPreference(false)),
+        rotate: ANIM.playRotate,
+        arc: ANIM.playArc,
+        face: card,
+        flipAtLand: true,
+        onDone: () => {
+          setDiscardHold(null);
+          flashDiscard();
+        },
+      });
+    },
+    [addFlight, flashDiscard, releaseStuckHold],
+  );
 
   // 楽観的に減らした山札の残数を、実データが追いついた時点で解除する。
   useEffect(() => {
@@ -399,7 +526,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     const prev = prevHandIds.current;
     const added = prev.length === 0 ? [] : ids.filter((id) => !prev.includes(id));
 
-    if (added.length > 0 && flightRef.current && !flightRef.current.done) {
+    if (dealing) {
+      // 配布中は飛翔が1枚ずつ出す。enter / expand を重ねない。
+      setEnteringIds([]);
+    } else if (added.length > 0 && flightRef.current && !flightRef.current.done) {
       // 飛んでいる最中に届いた → 着地まで隠しておく（二重表示にしない）。
       heldRef.current = Array.from(new Set([...heldRef.current, ...added]));
       setHeldIds(heldRef.current);
@@ -426,53 +556,130 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     prevAbility.current = abilities;
     prevHandIds.current = ids;
 
-    const topId = (state.discardPile?.[0]?.id as string | undefined) ?? null;
-    setDiscardAnim(Boolean(prevDiscardId.current && topId && topId !== prevDiscardId.current));
-    prevDiscardId.current = topId;
-  }, [state, me.playerId]);
+    // 相手席の手札枚数（前回値との差で「誰が出したか」を決める）。
+    const opps = (state.players ?? [])
+      .filter((p) => p.playerId !== me.playerId)
+      .map((p) => ({ playerId: p.playerId, handCount: state.hands?.[p.playerId]?.length ?? 0 }));
+    const decreased = opps.filter((o) => {
+      const before = prevOppCounts.current[o.playerId];
+      return before !== undefined && before > o.handCount;
+    });
+    const nextCounts: Record<string, number> = {};
+    for (const o of opps) nextCounts[o.playerId] = o.handCount;
+    prevOppCounts.current = nextCounts;
 
-  // 開始演出: 配布は 70ms 刻みで 0→1→…→7、配り終わったら1枚40msずつ表返し。
+    // 捨て札の top が変わった → 出札なら飛翔の着地で新しい top を確定する。
+    const top = state.discardPile?.[0] ?? null;
+    const topId = top?.id ?? null;
+    const prevTop = prevDiscardCard.current;
+    prevDiscardCard.current = top;
+    const changed = Boolean(prevDiscardId.current && topId && topId !== prevDiscardId.current);
+    prevDiscardId.current = topId;
+    if (changed && top) {
+      const pending = playFlightRef.current;
+      if (pending && pending.cardId === top.id) {
+        // 自分の出札。着地後なら状態の到着で飛翔の記録だけ畳む（着地時に演出済み）。
+        if (pending.landed) playFlightRef.current = null;
+      } else if (pending) {
+        // 自分の出札が top にならなかった（効果で別の札が載った等）。固まらせず解除する。
+        playFlightRef.current = null;
+        setDiscardHold(null);
+        flashDiscard();
+      } else {
+        // 相手の出札（手札が減った席が起点）。席が分からなければ従来どおり入れ替えるだけ。
+        const seat = decreased[0];
+        if (seat) startOpponentFlight(seat.playerId, top, prevTop);
+        else flashDiscard();
+      }
+    }
+  }, [state, me.playerId, dealing, flashDiscard, startOpponentFlight, landDraw]);
+
+  // 開始演出: 配布は 70ms 間隔で1枚ずつ、山札から手札スロット（と相手席の伏せ札）へ飛ばす。
+  // 引くアニメと同じ軌道・同じ 200ms。飛び終わった枚数だけ手札に置き、山札は1枚ごとに沈める。
   // rAF ではなく setTimeout で進める（非アクティブタブでも止まらない）。
   useEffect(() => {
     if (!game) return;
     const mine = game.state.hands?.[me.playerId] ?? [];
     const total = mine.length;
-    const ids = mine.map((c) => c.id);
-    const timers: number[] = [];
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    if (reduced || total === 0) {
+    if (total === 0) {
+      setDealCount(0);
+      setDealing(false);
+      return;
+    }
+    if (prefersReducedMotion()) {
+      // reduced-motion: 飛ばさず、最初から最終状態にする。
       setDealCount(total);
-      setRevealingIds([]);
       setDealing(false);
       return;
     }
     setDealing(true);
     setDealCount(0);
-    setRevealingIds([]);
+    const timers: number[] = [];
     for (let i = 1; i <= total; i += 1) {
-      timers.push(window.setTimeout(() => setDealCount(i), i * ANIM.deal));
-    }
-    ids.forEach((id, index) => {
       timers.push(
-        window.setTimeout(
-          () => {
-            setRevealingIds((cur) => (cur.includes(id) ? cur : [...cur, id]));
-          },
-          revealDelayMs(total, index),
-        ),
+        window.setTimeout(() => {
+          const deckEl = deckTopRef.current;
+          const panelEl = handPanelRef.current;
+          if (!deckEl || !panelEl) {
+            // レイアウトが取れないときは飛ばさず、置いたことにする（出しっぱなしにしない）。
+            setDealCount(total);
+            setDealing(false);
+            return;
+          }
+          const panel = panelEl.getBoundingClientRect();
+          const scale = panel.width > 0 ? panel.width / 1344 : 1;
+          const originX = panel.left + panelEl.clientLeft * scale;
+          const originY = panel.top + panelEl.clientTop * scale;
+          const slot = handSlotStageRect(i - 1);
+          const from = rectOf(deckEl);
+          // 山札は1枚ごとに沈める（key を変えて anim-deck-press を作り直す）。
+          setDeckPressTick((tick) => tick + 1);
+          addFlight({
+            kind: "deal",
+            from,
+            to: {
+              x: originX + slot.x * scale,
+              y: originY + slot.y * scale,
+              width: slot.width * scale,
+              height: slot.height * scale,
+            },
+            duration: drawDuration(motionPreference(false)),
+            rotate: ANIM.drawRotate,
+            arc: ANIM.drawArc,
+            face: null,
+            flipAtLand: false,
+            onDone: () => setDealCount((cur) => Math.max(cur, i)),
+          });
+          // 相手席へも同じタイミングで1枚ずつ（配布先は席の伏せ札の位置）。
+          for (const opponent of opponentsRef.current) {
+            const seatEl = seatRefs.current.get(opponent.playerId);
+            if (!seatEl) continue;
+            const cardsEl = seatEl.querySelector('[data-testid="seat-cards"]') ?? seatEl;
+            addFlight({
+              kind: "deal",
+              from,
+              to: rectOf(cardsEl),
+              duration: drawDuration(motionPreference(false)),
+              rotate: ANIM.drawRotate,
+              arc: ANIM.drawArc,
+              face: null,
+              flipAtLand: false,
+              onDone: () => {},
+            });
+          }
+        }, i * ANIM.deal),
       );
-    });
+    }
     timers.push(
       window.setTimeout(() => {
         setDealCount(total);
-        setRevealingIds([]);
         setDealing(false);
-      }, startSequenceMs(total)),
+      }, dealTotalMs(total)),
     );
     return () => {
       for (const timer of timers) window.clearTimeout(timer);
     };
-  }, [game?.id, me.playerId]);
+  }, [game?.id, me.playerId, addFlight]);
   // 初回ロードだけ全画面スケルトンを出す。
   // 解除は navigation が idle に戻ってから。actionData の到着だけで解除すると
   // 再検証の loader 応答が届く前の 1 フレームだけ古い手札が出て、カードが戻って見える。
@@ -620,7 +827,16 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               const pos = seatPosition(i, opponents.length);
               if (!pos) return null;
               return (
-                <div key={o.playerId} className="absolute z-20" style={pos}>
+                <div
+                  key={o.playerId}
+                  ref={(el) => {
+                    if (el) seatRefs.current.set(o.playerId, el);
+                    else seatRefs.current.delete(o.playerId);
+                  }}
+                  className="absolute z-20"
+                  style={pos}
+                  data-opponent-seat={o.playerId}
+                >
                   <OpponentSeat
                     displayName={o.displayName}
                     handCount={o.handCount}
@@ -684,44 +900,48 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {/* 山札 */}
             {!deckEmpty ? (
               <div
-                className={`absolute z-20${dealing ? " anim-shuffle" : ""}${
-                  deckPress ? " anim-deck-press" : ""
-                }`}
+                className={`absolute z-20${dealing ? " anim-shuffle" : ""}`}
                 style={{ left: 493, top: 224 }}
                 data-testid="deck-stack"
-                data-deck-press={deckPress ? "true" : undefined}
+                data-deck-press={dealing || deckPress ? "true" : undefined}
               >
-                <div className="relative h-[120px] w-[84px]">
-                  {[8, 4, 0].map((offset, i) => (
-                    <div
-                      key={offset}
-                      ref={offset === 0 ? deckTopRef : undefined}
-                      data-testid={offset === 0 ? "deck-top" : undefined}
-                      className="absolute flex items-center justify-center"
-                      style={{
-                        left: offset,
-                        top: offset * -1,
-                        width: 84,
-                        height: 120,
-                        background: "var(--color-card-back)",
-                        border: "1px solid var(--color-card-back-line)",
-                        borderRadius: 8,
-                        zIndex: i,
-                      }}
-                    >
+                {/* 配布中は1枚ごとに key を変えて anim-deck-press を作り直す。 */}
+                <div
+                  key={dealing ? `deal-${deckPressTick}` : "steady"}
+                  className={dealing || deckPress ? "anim-deck-press" : undefined}
+                >
+                  <div className="relative h-[120px] w-[84px]">
+                    {[8, 4, 0].map((offset, i) => (
                       <div
-                        className="flex items-center justify-center"
+                        key={offset}
+                        ref={offset === 0 ? deckTopRef : undefined}
+                        data-testid={offset === 0 ? "deck-top" : undefined}
+                        className="absolute flex items-center justify-center"
                         style={{
-                          width: 74,
-                          height: 110,
-                          border: "1px solid var(--color-card-back-inset)",
-                          borderRadius: 5,
+                          left: offset,
+                          top: offset * -1,
+                          width: 84,
+                          height: 120,
+                          background: "var(--color-card-back)",
+                          border: "1px solid var(--color-card-back-line)",
+                          borderRadius: 8,
+                          zIndex: i,
                         }}
                       >
-                        <span className="text-[23px] font-bold text-table-accent">T</span>
+                        <div
+                          className="flex items-center justify-center"
+                          style={{
+                            width: 74,
+                            height: 110,
+                            border: "1px solid var(--color-card-back-inset)",
+                            borderRadius: 5,
+                          }}
+                        >
+                          <span className="text-[23px] font-bold text-table-accent">T</span>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -781,6 +1001,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
             {/* 捨て札 92×132 */}
             <div
+              ref={discardPileRef}
               className="absolute z-20"
               style={{ left: 661, top: 216 }}
               data-testid="discard-pile"
@@ -974,15 +1195,18 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 return (
                   <div
                     key={h.card.id}
+                    ref={(el) => {
+                      if (el) handCardRefs.current.set(h.card.id, el);
+                      else handCardRefs.current.delete(h.card.id);
+                    }}
                     data-hand-slot={i}
+                    data-hand-card-id={h.card.id}
                     data-held={heldIds.includes(h.card.id) ? "true" : undefined}
                     className={[
                       "absolute touch-none select-none rounded-card-out",
                       expanding ? "anim-slot-expand" : "",
                       !expanding && enteringIds.includes(h.card.id) ? "anim-card-enter" : "",
                       flippingIds.includes(h.card.id) ? "anim-flip anim-glow" : "",
-                      revealingIds.includes(h.card.id) ? "anim-deal-flip" : "",
-                      dealing ? "anim-deal" : "",
                       h.playable && result.canAct && !dealing
                         ? "ring-2 ring-table-accent brightness-105"
                         : "",
@@ -991,10 +1215,13 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                       .filter(Boolean)
                       .join(" ")}
                     style={{
-                      left: 306 + i * 86,
-                      top: lifted ? 34 : 46,
+                      // 位置は transform で持つ（カードを出したとき末尾が詰まる動きを transform で見せる）。
+                      left: HAND_SLOT.left,
+                      top: HAND_SLOT.top,
                       visibility: heldIds.includes(h.card.id) ? "hidden" : undefined,
-                      transform: isDragging ? `translateY(${-drag.lift}px) scale(1.05)` : undefined,
+                      transform: `translate(${i * HAND_SLOT.pitch}px, ${
+                        isDragging ? -drag.lift : lifted ? -12 : 0
+                      }px) scale(${isDragging ? 1.05 : 1})`,
                       zIndex: isDragging ? 60 : undefined,
                       transition: isDragging ? "none" : "transform 200ms cubic-bezier(.2,.8,.2,1)",
                       filter: isDragging ? "drop-shadow(0 12px 18px rgba(0,0,0,0.55))" : undefined,
@@ -1104,6 +1331,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               style={{ left: ctaLeft, top: ctaTop }}
               data-testid="play-form"
               data-cta-position={selectedIndex >= 0 ? "hand" : "panel"}
+              onSubmit={() => {
+                if (!readyToPlay || !selected) return;
+                // 送信と同時に手札から消す（飛び立ちと同時に末尾が詰まる）。
+                setOptimistic({ removedId: selected.card.id, top: selected.card });
+                startPlayFlight(selected.card, selected.card.id);
+              }}
             >
               <input type="hidden" name="intent" value="play" />
               <input type="hidden" name="cardId" value={selectedCardId ?? ""} />
@@ -1251,42 +1484,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         ) : null}
       </div>
 
-      {/* 引く: 山札の一番上から手札の末尾スロットへ飛ぶカード（fixed なのでステージの拡縮に影響されない） */}
-      {flight ? (
-        <div
-          key={flight.key}
-          ref={flightElRef}
-          className="pointer-events-none fixed z-[70]"
-          data-testid="draw-flight"
-          style={{
-            left: flight.from.x,
-            top: flight.from.y,
-            width: flight.from.width,
-            height: flight.from.height,
-          }}
-        >
-          <div
-            className="flex h-full w-full items-center justify-center"
-            style={{
-              background: "var(--color-card-back)",
-              border: "1px solid var(--color-card-back-line)",
-              borderRadius: 8,
-            }}
-          >
-            <div
-              className="flex items-center justify-center"
-              style={{
-                width: "88%",
-                height: "92%",
-                border: "1px solid var(--color-card-back-inset)",
-                borderRadius: 5,
-              }}
-            >
-              <span className="text-[23px] font-bold text-table-accent">T</span>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {/* 飛翔体（fixed なのでステージの拡縮に影響されない）。引く・配布・自分の出札・相手の出札で共通。 */}
+      {flights.map((spec) => (
+        <CardFlight key={spec.key} spec={spec} />
+      ))}
     </div>
   );
 }

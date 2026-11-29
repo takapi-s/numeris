@@ -51,6 +51,7 @@ export function OpponentSeat({
         <CardBackStack
           width={placement === "top" ? 40 : 54}
           height={placement === "top" ? 58 : 78}
+          testId="seat-cards"
         />
         {isTurn ? <span className="text-[11px] font-medium text-table-accent">手番</span> : null}
       </div>

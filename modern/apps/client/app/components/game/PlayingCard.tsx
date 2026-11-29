@@ -210,13 +210,15 @@ export function CardBackStack({
   width = 40,
   height = 58,
   count = 2,
+  testId,
 }: {
   width?: number;
   height?: number;
   count?: number;
+  testId?: string;
 }) {
   return (
-    <div className="relative" style={{ width, height }}>
+    <div className="relative" style={{ width, height }} data-testid={testId}>
       {STACK_LAYERS.slice(0, count).map((layer, i) => (
         <div
           key={layer}
