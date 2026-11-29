@@ -10,6 +10,7 @@ function normalizeState(state: GameState): GameState {
     stalledTurns?: number;
     hasDrawnThisTurn?: boolean;
     lastLeft?: { playerId: string; displayName: string } | null;
+    lastPassed?: { playerId: string; displayName: string; turnNumber: number } | null;
     finishReason?: "player_left" | null;
   };
   legacyState.status ??= "playing";
@@ -18,6 +19,7 @@ function normalizeState(state: GameState): GameState {
   legacyState.stalledTurns ??= 0;
   legacyState.hasDrawnThisTurn ??= false;
   legacyState.lastLeft ??= null;
+  legacyState.lastPassed ??= null;
   legacyState.finishReason ??= null;
   return legacyState;
 }
@@ -97,6 +99,14 @@ export class Game {
     // 出せるカードがあるなら「詰んでいない」のでデッドロック扱いにしない。
     this.noteTurnOutcome(actorPlayerId);
     this.advanceTurn();
+    // 画面の「〈名前〉さんがパスしました」用。手番が進んだ後の turnNumber を識別子にする。
+    const displayName =
+      this.state.players.find((p) => p.playerId === actorPlayerId)?.displayName ?? "プレイヤー";
+    this.state.lastPassed = {
+      playerId: actorPlayerId,
+      displayName,
+      turnNumber: this.state.turnNumber,
+    };
   }
 
   playCard(
@@ -300,6 +310,7 @@ export function makeInitialState(args: {
     stalledTurns: 0,
     hasDrawnThisTurn: false,
     lastLeft: null,
+    lastPassed: null,
     finishReason: null,
   };
 }

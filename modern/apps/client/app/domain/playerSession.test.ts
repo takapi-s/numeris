@@ -17,7 +17,7 @@ function requestWithCookie(cookie: string) {
   return new Request("https://numeris.test/", { headers: { Cookie: cookie } });
 }
 
-function repositoryReturning(row: { id: string; displayName: string } | null) {
+function repositoryReturning(row: { id: string; displayName: string; wins?: number } | null) {
   return {
     getPlayerById: async () => row,
   } as unknown as PlayerRepository;
@@ -58,13 +58,25 @@ describe("PlayerService.resolvePlayer", () => {
   it("returns the DB player for a session that still points at a real row", async () => {
     const cookie = await sessionCookie({ playerId: "p-1", displayName: "old name" });
     const service = new PlayerService(
-      repositoryReturning({ id: "p-1", displayName: "new name" }),
+      repositoryReturning({ id: "p-1", displayName: "new name", wins: 3 }),
       env,
     );
 
     await expect(service.resolvePlayer(requestWithCookie(cookie))).resolves.toEqual({
       playerId: "p-1",
       displayName: "new name",
+      wins: 3,
+    });
+  });
+
+  it("defaults wins to 0 when the row has no wins column value", async () => {
+    const cookie = await sessionCookie({ playerId: "p-1", displayName: "name" });
+    const service = new PlayerService(repositoryReturning({ id: "p-1", displayName: "name" }), env);
+
+    await expect(service.resolvePlayer(requestWithCookie(cookie))).resolves.toEqual({
+      playerId: "p-1",
+      displayName: "name",
+      wins: 0,
     });
   });
 

@@ -112,6 +112,8 @@ export class RoomRepository {
         isOwner: roomPlayers.isOwner,
         joinedAt: roomPlayers.joinedAt,
         displayName: players.displayName,
+        // ルーム画面の「勝利 N」バッジ用（通算勝利数）。
+        wins: players.wins,
       })
       .from(roomPlayers)
       .innerJoin(players, eq(players.id, roomPlayers.playerId))

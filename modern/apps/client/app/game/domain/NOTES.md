@@ -44,8 +44,17 @@ legacy を正とし、modern 側で意図的に変えた点だけをここに残
 | 明示的な退出（退出ボタン） | 退出ボタンは無い。`onDisconnect` で `rooms/{id}/players/{pid}` を消し、`gameState="disconnect"` にする | `intent=leave_room` で退出。2人（残り1人）= 不戦勝で `finished`、3人以上 = 退出者を手番から外し手札を捨て札へ戻して続行。`game_events` に `player_left` / `game_finished`（`reason: "player_left"`）を記録 | **modern で追加**。ルール（勝者判定・再シャッフル・手番順）には影響しない。退出の順序で手番を飛ばす点だけ人数別の決めごとを持つ |
 | ターン制限時間 | `setTimer(20)` のカウントダウン | 未実装 | 未着手 |
 | 永続化 | Firebase Realtime Database | Postgres (`games.state` に JSONB) | アーキテクチャ差異。ルールには影響しない |
-| 終了の通知 | `rooms/{id}/gameState="win"` と `rooms/{id}/winner` のみ（イベントログは無い） | 上記に加えて `rooms.status="finished"` と `game_events` の `game_finished`（payload: `{ status, winnerPlayerId }`）を記録 | **modern で追加**。`rooms` に `waiting`/`in_game`/`finished` の列挙があり、ルーム一覧とイベント欄に終了を反映する必要があるため。ルール（勝者判定・再シャッフル・手番順）には影響しない |
+| 終了の通知 | `rooms/{id}/gameState="win"` と `rooms/{id}/winner` のみ（イベントログは無い） | 上記に加えて `rooms.status="waiting"`（終了後は待機へ戻す）と `game_events` の `game_finished`（payload: `{ status, winnerPlayerId, drawReason, reason }`）を記録 | **modern で追加**。`rooms` に `waiting`/`in_game`/`finished` の列挙があり、終了をイベント欄に残す必要があるため。終了後は `finished` のままにせず待機へ戻し、同じメンバーで再戦できるようにした（下の表）。ルール（勝者判定・再シャッフル・手番順）には影響しない |
 | 終了後の intent | `gameState` が `win`/`draw` になると画面側が離脱する。Firebase 側に拒否ロジックは無い | ドメインは no-op、`GameService.applyIntent` は status が `playing` 以外なら書き込みをせず即 return | **modern で追加**。no-op のままイベントだけ記録すると `card_played` 等の幻イベントが残るため |
+
+## 試合後・通算成績（modern で追加）
+
+| 項目 | legacy の挙動 | modern の挙動 | 採否と理由 |
+|---|---|---|---|
+| 試合終了後の部屋 | `gameState` を `win`/`draw` にして終わり。再戦の導線は無い | `rooms.status` を `waiting` へ戻し、メンバーを残したまま同じ部屋で再戦できる。勝敗画面の主ボタンは「ルームに戻る」で `/rooms/<code>` へ | **modern で追加**。同じメンバーで続けて遊べなかったため |
+| 再戦のゲーム | 1 部屋 1 ゲーム（同じ場所を上書き） | 再戦では新しい `games` 行を作り、前の試合は履歴として残す（1 部屋 1 試合の一意制約 `games_room_id_uidx` を 0005 で削除） | **modern で追加**。結果とイベント履歴を消さないため。画面は最新の `games` 行だけを読む |
+| 通算成績 | 無し | `players.wins` / `players.games_played`。`playing` → `finished`/`draw` に遷移した瞬間に 1 回だけ加算（`game_finished` の一意インデックスと同じトランザクション） | **modern で追加**。勝者判定・手番・山札の挙動には影響しない |
+| パスの通知 | 無し（パスは手番送りだけ） | `state.lastPassed`（`playerId` / `displayName` / `turnNumber`）を状態に持たせ、自分は「パスしました」2 秒、他の人には「〈名前〉さんがパスしました」5 秒。手番が変わったら手番バナーを 1 回だけ強調 | **modern で追加**。押しても何が起きたか分からなかったため。`turnNumber` を識別子にして、同じ人が続けてパスしても通知を出し直す |
 
 ## 未対応として残している点
 

@@ -6,9 +6,12 @@ import type { GameResultView } from "../../game/domain/gameResult";
  */
 export function ResultPanel({
   result,
+  wins,
   onBackToRoom,
 }: {
   result: GameResultView;
+  /** 見ている人の通算勝利数（未取得なら非表示）。 */
+  wins?: number | null;
   onBackToRoom?: () => void;
 }) {
   const badgeLabel = result.badge === "NOT_STARTED" ? "READY" : result.badge;
@@ -48,7 +51,15 @@ export function ResultPanel({
         <p className="mt-6 text-[13px] leading-relaxed text-table-ink-muted">
           {result.nextAction ?? "ルームに戻って次の対戦を始めてください。"}
         </p>
-        <p className="mt-2 text-[11px] text-table-ink-muted">
+        {typeof wins === "number" ? (
+          <p
+            className="mt-3 inline-flex items-center rounded-badge bg-table-pill px-3 py-1.5 text-[12px] font-bold text-table-accent"
+            data-testid="my-wins"
+          >
+            {`あなたの通算 勝利 ${wins}`}
+          </p>
+        ) : null}
+        <p className="mt-2 block text-[11px] text-table-ink-muted">
           山札が尽きただけでは終わりません。引き分けは「同時上がり」か「デッドロック」の2つだけです。
         </p>
 

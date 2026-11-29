@@ -203,6 +203,29 @@ describe("Game", () => {
     expect(next.stalledTurns).toBe(0);
   });
 
+  it("records who passed (and which turn) so the table can announce it", () => {
+    const state = stateFor();
+    const game = Game.from(state, []);
+    expect(game.getState().lastPassed).toBeNull();
+
+    game.pass("p1");
+
+    const next = game.getState();
+    expect(next.lastPassed).toEqual({
+      playerId: "p1",
+      displayName: "One",
+      turnNumber: next.turnNumber,
+    });
+
+    // 同じ人が続けてパスしても通知を出し直せるよう、識別子（turnNumber）が進む。
+    const firstTurn = next.turnNumber;
+    game.pass("p2");
+    game.pass("p3");
+    game.pass("p1");
+    expect(game.getState().lastPassed?.playerId).toBe("p1");
+    expect(game.getState().lastPassed?.turnNumber).toBeGreaterThan(firstTurn);
+  });
+
   it("does not deadlock while a player is still making progress", () => {
     const state = stateFor();
     state.deck = [];

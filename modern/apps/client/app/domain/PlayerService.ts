@@ -5,6 +5,8 @@ import type { PlayerRepository } from "./repositories/PlayerRepository";
 type SessionPlayer = {
   playerId: string;
   displayName: string;
+  /** 通算勝利数（ゲーム画面の「通算 勝利 N」用）。 */
+  wins: number;
 };
 
 /** セッションの参照先が消えていたときに戻す先。 */
@@ -35,7 +37,11 @@ export class PlayerService {
     if (!player) {
       throw await this.expireSession(session);
     }
-    return { playerId: String(player.id), displayName: player.displayName };
+    return {
+      playerId: String(player.id),
+      displayName: player.displayName,
+      wins: player.wins ?? 0,
+    };
   }
 
   async requirePlayer(request: Request): Promise<SessionPlayer> {

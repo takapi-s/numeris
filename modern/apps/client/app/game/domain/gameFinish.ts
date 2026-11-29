@@ -15,9 +15,10 @@ export function isGameOverState(state: GameState | null | undefined): boolean {
 }
 
 export type GameFinishPlan = {
-  /** `game_finished` を記録し、ルームを finished にすべきか。 */
+  /** `game_finished` を記録し、ルームを待機へ戻すべきか。 */
   shouldRecordFinish: boolean;
-  roomStatus: "finished" | null;
+  /** 終了後は待機（`waiting`）に戻す。同じメンバーで続けて遊べるようにするため。 */
+  roomStatus: "waiting" | null;
   payload: {
     status: GameStatus;
     winnerPlayerId: string | null;
@@ -47,12 +48,40 @@ export function planGameFinish(
 
   return {
     shouldRecordFinish: true,
-    roomStatus: "finished",
+    roomStatus: "waiting",
     payload: {
       status: nextStatus,
       winnerPlayerId: next.winnerPlayerId ?? null,
       drawReason: next.drawReason ?? null,
       reason: next.finishReason === "player_left" ? "player_left" : null,
     },
+  };
+}
+
+export type FinishStatsPlan = {
+  /** 対戦数（`games_played`）を +1 するプレイヤー。そのゲームの参加者全員。 */
+  participantIds: string[];
+  /** 勝ち数（`wins`）を +1 するプレイヤー。引き分け・勝者不明なら null。 */
+  winnerPlayerId: string | null;
+};
+
+/**
+ * ゲーム終了時に加算する対象。`game_finished` を記録したときだけ 1 回呼ぶ
+ * （`planGameFinish` が「たった今 終了した」と判定した場合に限る）。
+ *
+ * - 勝者: `wins` と `games_played` を +1
+ * - 参加者全員: `games_played` を +1
+ * - 引き分け（同時上がり・デッドロック）: `wins` は据え置き
+ * - 退出による不戦勝: `status` が `finished` で勝者が残った人なので、その人に +1
+ */
+export function planFinishStats(next: GameState): FinishStatsPlan {
+  const participantIds = Array.from(new Set((next.players ?? []).map((p) => p.playerId)));
+  const winnerPlayerId =
+    (next.status ?? "playing") === "finished" ? (next.winnerPlayerId ?? null) : null;
+  return {
+    participantIds,
+    // 退出して players に残っていない勝者を加算対象にしない（FK で落ちる）。
+    winnerPlayerId:
+      winnerPlayerId && participantIds.includes(winnerPlayerId) ? winnerPlayerId : null,
   };
 }

@@ -1,17 +1,17 @@
 import { db } from "@packages/db/client.server";
-import { gameEvents, games, rooms } from "@packages/db/schemas";
-import { eq, sql } from "drizzle-orm";
+import { gameEvents, games, players, rooms } from "@packages/db/schemas";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import { Game, makeInitialState } from "../game/domain/Game";
 import type { GameCard, GameState } from "../game/domain/GameState";
-import { isGameOverState, planGameFinish } from "../game/domain/gameFinish";
+import { isGameOverState, planFinishStats, planGameFinish } from "../game/domain/gameFinish";
 import { applyPlayerLeave } from "../game/domain/playerLeave";
 import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
 import { AbilityRepository } from "./repositories/AbilityRepository";
 import { RoomRepository } from "./repositories/RoomRepository";
 import { roomIdentifierCondition } from "./roomLookup";
-import type { DrizzleDB } from "./types";
+import type { DrizzleDB, DrizzleTx } from "./types";
 
 /** 固定デッキのテンプレート slug。デッキ選択 UI は廃止し、全員この1種類で対戦する。 */
 export const FIXED_DECK_SLUG = "normal";
@@ -41,6 +41,57 @@ export class GameService {
   }
 
   constructor(private readonly dbClient: ReturnType<typeof db>) {}
+
+  /**
+   * ゲーム終了を 1 回だけ記録し、そのときだけ通算成績を加算する。
+   *
+   * - `game_finished` は `(game_id) where type='game_finished'` の一意インデックスへ
+   *   `ON CONFLICT DO NOTHING` で入れる。既に記録済みなら INSERT は 0 行になり、
+   *   加算もしない（同じゲームで二重に加算しない）。
+   * - 加算は「記録できたとき」だけ。呼び出し側は必ず同じトランザクションで呼ぶ。
+   * - `rooms.status` は待機へ戻し、同じメンバーで続けて遊べるようにする。
+   */
+  private async recordFinish(
+    tx: DrizzleTx,
+    args: {
+      roomId: number;
+      gameId: number;
+      payload: {
+        status: string;
+        winnerPlayerId: string | null;
+        drawReason: string | null;
+        reason: string | null;
+      };
+      roomStatus: "waiting" | "finished";
+      nextState: GameState;
+    },
+  ): Promise<boolean> {
+    await tx.update(rooms).set({ status: args.roomStatus }).where(eq(rooms.id, args.roomId));
+
+    const inserted = await tx.execute(sql`
+      INSERT INTO game_events (room_id, game_id, type, payload)
+      VALUES (${args.roomId}::int, ${args.gameId}::int, 'game_finished', ${JSON.stringify(args.payload)}::jsonb)
+      ON CONFLICT (game_id) WHERE type = 'game_finished' DO NOTHING
+      RETURNING id
+    `);
+    const recorded = (inserted as unknown as unknown[]).length > 0;
+    if (!recorded) return false;
+
+    const stats = planFinishStats(args.nextState);
+    if (stats.participantIds.length === 0) return true;
+
+    await tx
+      .update(players)
+      .set({ gamesPlayed: sql`${players.gamesPlayed} + 1` })
+      .where(inArray(players.id, stats.participantIds));
+    if (stats.winnerPlayerId) {
+      await tx
+        .update(players)
+        .set({ wins: sql`${players.wins} + 1` })
+        .where(eq(players.id, stats.winnerPlayerId));
+    }
+    return true;
+  }
 
   /**
    * 対戦を開始する。
@@ -204,6 +255,8 @@ export class GameService {
       .select({ id: games.id, state: games.state })
       .from(games)
       .where(eq(games.roomId, room.id))
+      // 再戦では同じ部屋にゲームが複数ある。最新（＝いま遊んでいる）1 件だけを使う。
+      .orderBy(desc(games.id))
       .limit(1);
     return { room, game: gameRows[0] ?? null };
   }
@@ -229,6 +282,8 @@ export class GameService {
         .select({ id: games.id, state: games.state })
         .from(games)
         .where(eq(games.roomId, room.id))
+        // 再戦では同じ部屋にゲームが複数ある。最新（＝いま遊んでいる）1 件だけを使う。
+        .orderBy(desc(games.id))
         .limit(1);
       const row = gameRows[0];
       if (!row) throw new Response("Game not started", { status: 400 });
@@ -295,14 +350,15 @@ export class GameService {
 
       // 終了確定（勝者 or 引き分け）はルーム状態とイベントに残す。以前は games.state だけが更新され、
       // ルーム一覧もイベント欄も終了を反映していなかった。
+      // game_finished の記録と通算成績（wins / games_played）の加算は同じトランザクションで 1 回だけ。
       const finish = planGameFinish(previousState, nextState);
       if (finish.shouldRecordFinish && finish.roomStatus && finish.payload) {
-        await tx.update(rooms).set({ status: finish.roomStatus }).where(eq(rooms.id, room.id));
-        await tx.insert(gameEvents).values({
+        await this.recordFinish(tx, {
           roomId: room.id,
           gameId: row.id,
-          type: "game_finished",
           payload: finish.payload,
+          roomStatus: finish.roomStatus,
+          nextState,
         });
       }
 
@@ -332,6 +388,7 @@ export class GameService {
         .select({ id: games.id, state: games.state })
         .from(games)
         .where(eq(games.roomId, room.id))
+        .orderBy(desc(games.id))
         .limit(1);
       const game = gameRows[0];
 
@@ -348,14 +405,15 @@ export class GameService {
             payload: { playerId, displayName: leave.displayName, wasPlaying: true },
           });
 
+          // 退出による不戦勝も、通常の上がりと同じく 1 回だけ成績へ加算する。
           const finish = planGameFinish(previous, leave.state);
           if (finish.shouldRecordFinish && finish.roomStatus && finish.payload) {
-            await tx.update(rooms).set({ status: finish.roomStatus }).where(eq(rooms.id, room.id));
-            await tx.insert(gameEvents).values({
+            await this.recordFinish(tx, {
               roomId: room.id,
               gameId: game.id,
-              type: "game_finished",
               payload: finish.payload,
+              roomStatus: finish.roomStatus,
+              nextState: leave.state,
             });
           }
         } else {

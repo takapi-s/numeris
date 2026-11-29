@@ -22,6 +22,7 @@ import type { GameCard, GameState } from "../../game/domain/GameState";
 import {
   ANIM,
   HAND_SLOT,
+  PASS_NOTICE,
   type Rect,
   dealTotalMs,
   drawDuration,
@@ -56,7 +57,8 @@ function optionalFormValue(value: FormDataEntryValue | null): string | undefined
 type LoaderData = {
   room: { id: number; publicId: string; code: string };
   game: { id: number; state: GameState } | null;
-  me: { playerId: string; displayName: string };
+  /** `wins` は通算勝利数（勝敗画面の「あなたの通算 勝利 N」に出す）。 */
+  me: { playerId: string; displayName: string; wins: number };
   abilities: AbilityDefinition[];
 };
 
@@ -96,7 +98,7 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
       code: String(room.code ?? room.publicId),
     },
     game: game ? { id: game.id, state: game.state as GameState } : null,
-    me,
+    me: { playerId: me.playerId, displayName: me.displayName, wins: me.wins },
     abilities,
   };
 }
@@ -262,6 +264,13 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const [leaveNotice, setLeaveNotice] = useState<{ playerId: string; displayName: string } | null>(
     null,
   );
+  // パスの通知。自分は「パスしました」を2秒、他の人は「〈名前〉さんがパスしました」を5秒。
+  const [passNotice, setPassNotice] = useState<
+    { mine: true } | { mine: false; displayName: string } | null
+  >(null);
+  // 手番が変わったときだけ、手番バナーを1回だけ強調する。
+  const [turnFlash, setTurnFlash] = useState(false);
+  const prevTurnPlayerRef = useRef<string | null>(null);
 
   const actionError =
     actionData && typeof actionData === "object" && "error" in actionData
@@ -909,6 +918,35 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     return () => window.clearTimeout(timer);
   }, [state?.lastLeft?.playerId, state?.lastLeft?.displayName, me.playerId]);
 
+  // パス通知: 直近のパス（state.lastPassed）が変わったときだけ出す。
+  // 自分: 「パスしました」を2秒 / 他の人: 「〈名前〉さんがパスしました」を5秒。
+  // turnNumber を識別子にして、同じ人が続けてパスしても出し直せるようにする。
+  useEffect(() => {
+    const passed = state?.lastPassed ?? null;
+    if (!passed) {
+      setPassNotice(null);
+      return;
+    }
+    const mine = passed.playerId === me.playerId;
+    setPassNotice(mine ? { mine: true } : { mine: false, displayName: passed.displayName });
+    const timer = window.setTimeout(
+      () => setPassNotice(null),
+      mine ? PASS_NOTICE.mine : PASS_NOTICE.others,
+    );
+    return () => window.clearTimeout(timer);
+  }, [state?.lastPassed?.playerId, state?.lastPassed?.turnNumber, me.playerId]);
+
+  // 手番バナーの強調: 手番が変わったときだけ1回点滅させる（初回表示・対戦終了では出さない）。
+  useEffect(() => {
+    const playerId = table.currentTurnPlayerId;
+    const prev = prevTurnPlayerRef.current;
+    prevTurnPlayerRef.current = playerId;
+    if (!playerId || !prev || prev === playerId || result.isOver) return;
+    setTurnFlash(true);
+    const timer = window.setTimeout(() => setTurnFlash(false), ANIM.turnFlash);
+    return () => window.clearTimeout(timer);
+  }, [table.currentTurnPlayerId, result.isOver]);
+
   // Esc はキャンセル。確認ダイアログが開いていればそれを閉じる。
 
   useEffect(() => {
@@ -946,6 +984,19 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         : !result.canAct
           ? "相手の手番です"
           : null;
+
+  // パス: 押せる条件と、押せない理由（disabled の title / aria-describedby に出す）。
+  // 送信中は二重送信を防ぐためボタンを「送信中…」にして disabled にする。
+  const passSubmitting =
+    navigation.state !== "idle" && navigation.formData?.get("intent") === "pass";
+  const passDisabledReason = !game
+    ? "対戦が始まっていません"
+    : result.isOver
+      ? "対戦は終了しています"
+      : !table.isViewerTurn
+        ? "自分の手番ではありません（今は相手の手番です）"
+        : null;
+  const canPass = passDisabledReason === null;
 
   const guideMessage = (() => {
     if (result.isOver) return "対戦は終了しました。下のパネルから結果を確認できます。";
@@ -1071,9 +1122,15 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {/* 手番ピル 224×34（卓の内側・上席と重ならない位置） */}
             {game ? (
               <div
-                className="absolute z-30 flex items-center justify-center rounded-pill bg-table-accent text-[14px] font-bold text-table-accent-ink"
+                className={[
+                  "absolute z-30 flex items-center justify-center rounded-pill bg-table-accent text-[14px] font-bold text-table-accent-ink",
+                  turnFlash ? "anim-turn-flash" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
                 style={{ left: 560, top: 138, width: 224, height: 34 }}
                 data-testid="turn-pill"
+                data-turn-flash={turnFlash ? "true" : undefined}
               >
                 {table.isViewerTurn
                   ? "あなたの手番"
@@ -1278,6 +1335,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {result.isOver ? (
               <ResultPanel
                 result={result}
+                wins={me.wins}
                 onBackToRoom={() => {
                   window.location.href = href("/rooms/:roomID", { roomID: room.code });
                 }}
@@ -1585,16 +1643,43 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               method="post"
               className="absolute z-20"
               style={{ left: 1078, top: 124 }}
-              onSubmit={cancelPendingSelection}
+              data-testid="pass-form"
+              onSubmit={() => {
+                // パス後は対象選択の待ち状態を必ず解除する（selection.ts の解除を通す）。
+                cancelPendingSelection();
+              }}
             >
               <input type="hidden" name="intent" value="pass" />
               <button
                 type="submit"
-                disabled={!result.canAct}
-                className="h-[34px] w-[238px] rounded-card-out border border-table-border text-[12px] font-medium text-table-ink hover:bg-table-pill disabled:cursor-not-allowed disabled:text-table-ink-muted"
+                disabled={!canPass || passSubmitting}
+                title={passDisabledReason ?? "パスして手番を次へ送ります"}
+                aria-describedby="pass-reason"
+                data-testid="pass-button"
+                data-pass-state={passSubmitting ? "sending" : canPass ? "ready" : "disabled"}
+                className={[
+                  "h-[34px] w-[238px] rounded-card-out border border-table-border text-[12px] font-medium text-table-ink",
+                  canPass && !passSubmitting ? "hover:bg-table-pill" : "",
+                  "disabled:cursor-not-allowed disabled:text-table-ink-muted",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
               >
-                パス
+                {passSubmitting ? (
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="anim-spin inline-block h-[10px] w-[10px] rounded-full border border-table-border border-t-table-accent"
+                    />
+                    送信中…
+                  </span>
+                ) : (
+                  "パス"
+                )}
               </button>
+              <span id="pass-reason" className="sr-only" data-testid="pass-reason">
+                {passDisabledReason ?? "パスできます"}
+              </span>
             </Form>
 
             <p
@@ -1694,21 +1779,40 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           </div>
         ) : null}
 
-        {leaveNotice ? (
-          <div
-            role="status"
-            aria-live="polite"
-            data-testid="leave-notice"
-            className="absolute right-12 top-[96px] z-40 flex items-center gap-2 rounded-btn border border-table-border bg-table-panel px-4 py-2"
-          >
-            <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
-              LEAVE
-            </span>
-            <p className="text-[13px] text-table-ink">
-              {leaveNotice.displayName} さんが退出しました
-            </p>
-          </div>
-        ) : null}
+        {/* 通知（パス・退出）は右上に縦に積む。absolute を重ねると同時に出たとき隠れる。 */}
+        <div className="pointer-events-none absolute right-12 top-[96px] z-40 flex w-[420px] flex-col items-end gap-2">
+          {passNotice ? (
+            <output
+              aria-live="polite"
+              data-testid="pass-notice"
+              data-pass-notice={passNotice.mine ? "mine" : "others"}
+              className="flex items-center gap-2 rounded-btn border border-table-border bg-table-panel px-4 py-2"
+            >
+              <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
+                PASS
+              </span>
+              <p className="text-[13px] text-table-ink">
+                {passNotice.mine ? "パスしました" : `${passNotice.displayName}さんがパスしました`}
+              </p>
+            </output>
+          ) : null}
+
+          {leaveNotice ? (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="leave-notice"
+              className="flex items-center gap-2 rounded-btn border border-table-border bg-table-panel px-4 py-2"
+            >
+              <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
+                LEAVE
+              </span>
+              <p className="text-[13px] text-table-ink">
+                {leaveNotice.displayName} さんが退出しました
+              </p>
+            </div>
+          ) : null}
+        </div>
 
         {confirmLeave ? (
           <div

@@ -37,6 +37,11 @@ export type GameState = {
   hasDrawnThisTurn?: boolean;
   /** 直近に退出したプレイヤー。残った人の画面に「〈名前〉が退出しました」を出すために持つ。 */
   lastLeft?: { playerId: string; displayName: string } | null;
+  /**
+   * 直近にパスしたプレイヤー。他の人の画面に「〈名前〉さんがパスしました」を出すために持つ。
+   * `turnNumber` は「同じ人が続けてパスした」場合も通知を出し直せるようにするための識別子。
+   */
+  lastPassed?: { playerId: string; displayName: string; turnNumber: number } | null;
   /** 終了理由。`player_left` は退出による不戦勝（勝者は残ったプレイヤー）。 */
   finishReason?: "player_left" | null;
 };

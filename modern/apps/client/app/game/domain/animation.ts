@@ -36,6 +36,17 @@ export const ANIM = {
   startTotal: 2000,
   /** 開始演出の目標値（要件: 1.5秒以内）。 */
   startTarget: 1500,
+  /** 手番が変わったときの手番バナーの強調（1回だけ点滅）。 */
+  turnFlash: 900,
+} as const;
+
+/**
+ * パス通知の表示時間（ms）。
+ * 自分の「パスしました」は短く2秒、他の人の「〈名前〉さんがパスしました」は3〜6秒の範囲で5秒。
+ */
+export const PASS_NOTICE = {
+  mine: 2000,
+  others: 5000,
 } as const;
 
 /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeInitialState } from "./Game";
 import type { GameCard, GameState } from "./GameState";
-import { isGameOverState, planGameFinish } from "./gameFinish";
+import { isGameOverState, planFinishStats, planGameFinish } from "./gameFinish";
 
 const card = (id: string): GameCard => ({ id, color: "red", number: 1 });
 
@@ -47,7 +47,7 @@ describe("planGameFinish", () => {
     const plan = planGameFinish(previous, next);
 
     expect(plan.shouldRecordFinish).toBe(true);
-    expect(plan.roomStatus).toBe("finished");
+    expect(plan.roomStatus).toBe("waiting");
     expect(plan.payload).toEqual({
       status: "finished",
       winnerPlayerId: "p2",
@@ -67,7 +67,7 @@ describe("planGameFinish", () => {
     const plan = planGameFinish(previous, next);
 
     expect(plan.shouldRecordFinish).toBe(true);
-    expect(plan.roomStatus).toBe("finished");
+    expect(plan.roomStatus).toBe("waiting");
     expect(plan.payload).toEqual({
       status: "finished",
       winnerPlayerId: "p2",
@@ -85,7 +85,7 @@ describe("planGameFinish", () => {
     const plan = planGameFinish(previous, next);
 
     expect(plan.shouldRecordFinish).toBe(true);
-    expect(plan.roomStatus).toBe("finished");
+    expect(plan.roomStatus).toBe("waiting");
     expect(plan.payload).toEqual({
       status: "draw",
       winnerPlayerId: null,
@@ -127,5 +127,49 @@ describe("planGameFinish", () => {
       drawReason: null,
       reason: null,
     });
+  });
+});
+
+describe("planFinishStats", () => {
+  it("counts every participant and the winner", () => {
+    const next = stateFor();
+    next.status = "finished";
+    next.winnerPlayerId = "p2";
+
+    expect(planFinishStats(next)).toEqual({
+      participantIds: ["p1", "p2"],
+      winnerPlayerId: "p2",
+    });
+  });
+
+  it("keeps the winner empty on a draw so only games_played grows", () => {
+    const next = stateFor();
+    next.status = "draw";
+    next.winnerPlayerId = null;
+
+    const plan = planFinishStats(next);
+    expect(plan.participantIds).toEqual(["p1", "p2"]);
+    expect(plan.winnerPlayerId).toBeNull();
+  });
+
+  it("counts the remaining player on a walkover (player_left)", () => {
+    const next = stateFor();
+    next.status = "finished";
+    next.winnerPlayerId = "p1";
+    next.finishReason = "player_left";
+    next.lastLeft = { playerId: "p2", displayName: "Two" };
+
+    expect(planFinishStats(next)).toEqual({
+      participantIds: ["p1", "p2"],
+      winnerPlayerId: "p1",
+    });
+  });
+
+  it("never counts a winner who is no longer in the game", () => {
+    const next = stateFor();
+    next.status = "finished";
+    next.winnerPlayerId = "gone";
+
+    expect(planFinishStats(next).winnerPlayerId).toBeNull();
   });
 });

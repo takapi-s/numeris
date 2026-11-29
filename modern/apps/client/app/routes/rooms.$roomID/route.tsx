@@ -26,7 +26,7 @@ type LoaderData = {
     code: string;
     status: "waiting" | "in_game" | "finished";
   };
-  players: Array<{ playerId: string; displayName: string; isOwner: boolean }>;
+  players: Array<{ playerId: string; displayName: string; isOwner: boolean; wins: number }>;
   me: { playerId: string; isOwner: boolean };
 };
 
@@ -53,7 +53,6 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   const playerRows = await roomRepo.listRoomPlayers(joinedRoom.id);
   const meIsOwner = await roomRepo.isRoomOwner(joinedRoom.id, me.playerId);
 
-
   return {
     room: {
       id: room.id,
@@ -65,6 +64,8 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
       playerId: String(p.playerId),
       displayName: p.displayName,
       isOwner: p.isOwner,
+      // 通算勝利数（席の名前の横に「勝利 N」で出す）。未取得の行は 0。
+      wins: Number(p.wins ?? 0),
     })),
     me: { playerId: me.playerId, isOwner: meIsOwner },
   };
@@ -257,6 +258,12 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
                     <p className="w-full truncate text-[15px] font-bold text-table-ink">
                       {p.displayName}
                     </p>
+                    <span
+                      className="rounded-chip bg-table-sunken px-2 py-0.5 text-[10px] font-bold text-table-ink-muted"
+                      data-testid="seat-wins"
+                    >
+                      {`勝利 ${p.wins}`}
+                    </span>
                     {isMe ? <span className="text-[11px] text-table-accent">あなた</span> : null}
                   </li>
                 );
@@ -295,11 +302,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
                   variant="primary"
                   className="w-full"
                   type="submit"
-                  disabled={
-                    !me.isOwner ||
-                    displayPlayers.length < 2 ||
-                    room.status !== "waiting"
-                  }
+                  disabled={!me.isOwner || displayPlayers.length < 2 || room.status !== "waiting"}
                 >
                   ゲーム開始
                 </Button>
