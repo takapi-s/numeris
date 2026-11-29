@@ -388,6 +388,28 @@ describe("アビリティ: 対象を選ぶ", () => {
     expect(target?.abilityName).toBe("rainbow");
   });
 
+  it("prism で虹に変えたカードは、色も数字も合わなくても次の手番で出せる", () => {
+    const state = baseState(3, 3);
+    givePlayable(state, "prism");
+    const game = Game.from(state, ABILITIES);
+
+    // 変身前の手札は [played, p1-h0, p1-h1, p1-h2]。場は赤1で、p1-h0 は緑5。
+    game.playCard("p1", "played", { targetCardId: "p1-h0" });
+    const afterTransform = game.getState();
+    const ids = (afterTransform.hands.p1 ?? []).map((c) => c.id);
+    // 変身は abilityName だけを書き換える。id・並び・枚数は変えず、重複も作らない。
+    expect(ids).toEqual(["p1-h0", "p1-h1", "p1-h2"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(afterTransform.hands.p1?.find((c) => c.id === "p1-h0")?.abilityName).toBe("rainbow");
+    expect(afterTransform.hands.p1?.find((c) => c.id === "p1-h0")?.color).toBe("green");
+
+    // 手番を1周戻して、変身後のカードを実際に出す（rainbow の trait が効いていないと失敗する）。
+    game.pass("p2");
+    game.pass("p3");
+    expect(() => game.playCard("p1", "p1-h0")).not.toThrow();
+    expect(game.getState().discardPile[0]?.id).toBe("p1-h0");
+  });
+
   it("transform 系は対象が無いとエラーになる", () => {
     const state = baseState(3, 3);
     givePlayable(state, "prism");

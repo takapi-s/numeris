@@ -40,6 +40,7 @@ import {
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
+import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
 
@@ -317,6 +318,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         method: "post",
       },
     );
+  };
+  /** 対象選択の待ち状態を捨てる（パス・引く・キャンセルで使う）。 */
+  const cancelPendingSelection = () => {
+    setSelectedCardId(null);
+    setTargetPlayerId(null);
+    setTargetCardId(null);
   };
   const requirement = selected?.requirement ?? null;
   // giveCard は「相手 → カード」の2ステップ。それ以外の対象選択は1ステップ。
@@ -868,19 +875,27 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       // 引く演出の楽観的な残数は、送信が終わって実データが届いた時点で解除する。
       setDeckOverride(null);
       // 出したカード・渡したカードは手札から消えるので、その id が残った選択状態を解除する。
-      // 選択の途中（対象を選んでいる最中）はカードが手札に残るため解除しない。
-      if (!actionError) {
-        const inHand = (id: string | null) => Boolean(id && hand.some((h) => h.card.id === id));
-        if (selectedCardId && !inHand(selectedCardId)) {
-          setSelectedCardId(null);
-          setTargetPlayerId(null);
-          setTargetCardId(null);
-        } else if (targetCardId && !inHand(targetCardId)) {
-          setTargetCardId(null);
-        }
-      }
+      // 対象を選んでいる途中でも、手番が移った／対象が消えたなら待ち状態を残さない。
+      const released = releaseStaleSelection({
+        selection: { selectedCardId, targetPlayerId, targetCardId },
+        isViewerTurn: table.isViewerTurn,
+        handIds: hand.map((h) => h.card.id),
+      });
+      if (released.selectedCardId !== selectedCardId) setSelectedCardId(released.selectedCardId);
+      if (released.targetPlayerId !== targetPlayerId) setTargetPlayerId(released.targetPlayerId);
+      if (released.targetCardId !== targetCardId) setTargetCardId(released.targetCardId);
     }
-  }, [game?.state, actionData, navigation.state, actionError, hand, selectedCardId, targetCardId]);
+  }, [
+    game?.state,
+    actionData,
+    navigation.state,
+    actionError,
+    hand,
+    table.isViewerTurn,
+    selectedCardId,
+    targetPlayerId,
+    targetCardId,
+  ]);
 
   // 退出通知: 状態に載っている「直近の退出者」が変わったときだけ出す（見ている本人は除く）。
   useEffect(() => {
@@ -909,9 +924,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
         suppressClickRef.current = true;
         setDrag(null);
       }
-      if (targetCardId) setTargetCardId(null);
-      else if (targetPlayerId) setTargetPlayerId(null);
-      else if (selectedCardId) setSelectedCardId(null);
+      const next = escapeSelection({ selectedCardId, targetPlayerId, targetCardId });
+      if (next.targetCardId !== targetCardId) setTargetCardId(next.targetCardId);
+      if (next.targetPlayerId !== targetPlayerId) setTargetPlayerId(next.targetPlayerId);
+      if (next.selectedCardId !== selectedCardId) setSelectedCardId(next.selectedCardId);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -1164,6 +1180,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               style={{ left: 481, top: 359 }}
               onSubmit={() => {
                 if (canDrawNow) startDrawFlight();
+                cancelPendingSelection();
               }}
             >
               <input type="hidden" name="intent" value="draw" />
@@ -1284,7 +1301,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             data-testid="hint-row"
           >
             {/* 手札の上に「何を出せるか」を常時出す。対象選択のステップ中は同じ場所に操作を出す。 */}
-            {stepLabel && result.canAct ? (
+            {stepLabel && result.canAct && table.isViewerTurn ? (
               <div className="flex items-center gap-2" data-testid="target-step">
                 <span className="inline-flex h-[22px] w-[96px] items-center justify-center rounded-btn border border-table-accent text-[10px] font-bold text-table-accent">
                   {stepLabel}
@@ -1564,7 +1581,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               </button>
             </Form>
 
-            <Form method="post" className="absolute z-20" style={{ left: 1078, top: 124 }}>
+            <Form
+              method="post"
+              className="absolute z-20"
+              style={{ left: 1078, top: 124 }}
+              onSubmit={cancelPendingSelection}
+            >
               <input type="hidden" name="intent" value="pass" />
               <button
                 type="submit"

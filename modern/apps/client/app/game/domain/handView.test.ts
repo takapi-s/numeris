@@ -102,6 +102,16 @@ describe("describeHand", () => {
     expect(views[0]?.abilityTitle).toBe("ごみ捨て");
   });
 
+  // prism で虹に変えたカードは abilityName が rainbow になり、色・数字は元のまま。
+  // 場（赤5）に合わない緑9でも、rainbow の trait で出せることを画面側でも固定する。
+  it("prism で虹に変えたカードは場に合わなくても出せて、対象選択も要らない", () => {
+    const views = describeHand(stateFor([card("g", "green", 9, "rainbow")]), "p1", byName);
+    expect(views[0]?.playable).toBe(true);
+    expect(views[0]?.requirement).toBeNull();
+    expect(views[0]?.reason).toBeNull();
+    expect(views[0]?.abilityTitle).toBe("虹");
+  });
+
   it("手札が無ければ空", () => {
     expect(describeHand(stateFor([]), "p1", byName)).toEqual([]);
   });
