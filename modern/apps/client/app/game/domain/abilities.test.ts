@@ -404,7 +404,10 @@ describe("アビリティ: 対象を選ぶ", () => {
     expect(afterTransform.hands.p1?.find((c) => c.id === "p1-h0")?.color).toBe("green");
 
     // 手番を1周戻して、変身後のカードを実際に出す（rainbow の trait が効いていないと失敗する）。
+    // パスは「引いてから」が前提になったため、各自 1 枚引いてからパスする
+    game.draw("p2");
     game.pass("p2");
+    game.draw("p3");
     game.pass("p3");
     expect(() => game.playCard("p1", "p1-h0")).not.toThrow();
     expect(game.getState().discardPile[0]?.id).toBe("p1-h0");

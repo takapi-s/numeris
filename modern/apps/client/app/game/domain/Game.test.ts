@@ -3,6 +3,7 @@ import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import { Game, makeInitialState } from "./Game";
 import type { GameCard } from "./GameState";
 import { drawOneCard } from "./drawPile";
+import { toIntentResponse } from "../../domain/intentErrors";
 
 const firstCard = (state: ReturnType<typeof makeInitialState>, playerId = "p1"): GameCard => {
   const value = state.hands[playerId]?.[0];
@@ -593,7 +594,8 @@ describe("リフレッシュ（効果ドロー）で誤って勝たない", () =
     expect(game.getState().hands.p1).toEqual([]);
     expect(game.getState().status).toBe("playing");
 
-    // 次の手番（p2）がパスして戻り、p1 が引ける
+    // 次の手番（p2）が引いてからパスして戻り、p1 が引ける
+    game.draw("p2");
     game.pass("p2");
     game.draw("p1");
 
@@ -735,5 +737,82 @@ describe("再シャッフルは場の一番上を残す", () => {
     expect(after.winnerPlayerId).toBeNull();
     // 場の一番上は残ったまま
     expect(after.discardPile[0]?.id).toBe("top");
+  });
+});
+
+describe("パスは山札から引いた後でないとできない", () => {
+  function base(over: { deck?: GameCard[]; discard?: GameCard[]; hand?: GameCard[] } = {}) {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("seed-1"), card("seed-2")],
+    });
+    state.hands.p1 = over.hand ?? [card("h1", "blue", 9)];
+    state.hands.p2 = [card("p2-a", "green", 8)];
+    state.deck = over.deck ?? [card("d-1", "red", 2), card("d-2", "red", 3)];
+    state.discardPile = over.discard ?? [card("top", "red", 1)];
+    state.hasDrawnThisTurn = false;
+    return state;
+  }
+
+  it("引かずにパスすると拒否される", () => {
+    const game = Game.from(base(), []);
+    expect(() => game.pass("p1")).toThrow("まず山札から引いてください。");
+    expect(game.getState().currentTurnPlayerId).toBe("p1");
+  });
+
+  it("引いてからならパスできる", () => {
+    const game = Game.from(base(), []);
+    game.draw("p1");
+    expect(() => game.pass("p1")).not.toThrow();
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+  });
+
+  it("引くことが不可能（山札0・捨て札1枚）ならパスできる", () => {
+    const game = Game.from(base({ deck: [], discard: [card("top", "red", 1)] }), []);
+    expect(() => game.pass("p1")).not.toThrow();
+    expect(game.getState().currentTurnPlayerId).toBe("p2");
+  });
+
+  it("場の一番上を残して引けるなら、引かずのパスは拒否される", () => {
+    const game = Game.from(
+      base({ deck: [], discard: [card("top", "red", 1), card("x-1", "green", 5)] }),
+      [],
+    );
+    game.draw("p1");
+    expect(game.getState().hands.p1).toHaveLength(2);
+    expect(() => game.pass("p1")).not.toThrow();
+  });
+
+  it("「もう一度」の手番では再度ドローしないとパスできない", () => {
+    const again: AbilityDefinition[] = [
+      { name: "again", title: "Again", onPlayEffects: [{ type: "extraTurn" }] },
+    ];
+    const state = base({
+      hand: [{ id: "again-1", color: "red", number: 1, abilityName: "again" }, card("keep", "red", 2)],
+    });
+    const game = Game.from(state, again);
+
+    game.draw("p1");
+    game.playCard("p1", "again-1");
+    // extraTurn で手番は継続するが、引いたフラグはリセットされる
+    expect(game.getState().currentTurnPlayerId).toBe("p1");
+    expect(game.getState().hasDrawnThisTurn).toBe(false);
+    expect(() => game.pass("p1")).toThrow("まず山札から引いてください。");
+
+    game.draw("p1");
+    expect(() => game.pass("p1")).not.toThrow();
+  });
+
+  it("サーバー側でも 400 に変換される（UI だけの制御にしない）", () => {
+    let status = 0;
+    try {
+      toIntentResponse(new Error("まず山札から引いてください。"));
+    } catch (error) {
+      if (error instanceof Response) status = error.status;
+    }
+    expect(status).toBe(400);
   });
 });

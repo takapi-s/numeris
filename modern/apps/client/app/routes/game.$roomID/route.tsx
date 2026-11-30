@@ -1054,7 +1054,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
 
   const deckEmpty = table.deckCount === 0;
   const discardEmpty = table.discardCount === 0;
-  const canDrawNow = Boolean(game) && result.canAct && !state?.hasDrawnThisTurn && !deckEmpty;
+  // 場の一番上を残して再シャッフルするので、捨て札が 2 枚以上あれば引ける。
+  const canRecycleDiscard = table.discardCount >= 2;
+  const drawPossible = !deckEmpty || canRecycleDiscard;
+  const canDrawNow = Boolean(game) && result.canAct && !state?.hasDrawnThisTurn && drawPossible;
   const drawLabel = state?.hasDrawnThisTurn || deckEmpty ? "引けません" : "引く";
   const drawReason = !game
     ? null
@@ -1076,7 +1079,9 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       ? "対戦は終了しています"
       : !table.isViewerTurn
         ? "自分の手番ではありません（今は相手の手番です）"
-        : null;
+        : !state?.hasDrawnThisTurn && drawPossible
+          ? "まず山札から引いてください。"
+          : null;
   const canPass = passDisabledReason === null;
 
   const guideMessage = (() => {
@@ -1736,6 +1741,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               <button
                 type="submit"
                 disabled={!canPass || passSubmitting}
+                aria-disabled={!canPass || passSubmitting}
                 title={passDisabledReason ?? "パスして手番を次へ送ります"}
                 aria-describedby="pass-reason"
                 data-testid="pass-button"

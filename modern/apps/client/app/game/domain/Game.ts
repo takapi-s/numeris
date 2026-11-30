@@ -119,6 +119,11 @@ export class Game {
   pass(actorPlayerId: string): void {
     if (this.state.status !== "playing") return;
     this.assertTurn(actorPlayerId);
+    // 引ける状況なら、まず山札から引いてからパスする。
+    // 引くこと自体が不可能（山札0かつ捨て札1枚＝再シャッフル不可）なときは許可する。
+    if (!this.state.hasDrawnThisTurn && this.canDrawAny()) {
+      throw new Error("まず山札から引いてください。");
+    }
     // 出せるカードがあるなら「詰んでいない」のでデッドロック扱いにしない。
     this.noteTurnOutcome(actorPlayerId);
     this.advanceTurn();
