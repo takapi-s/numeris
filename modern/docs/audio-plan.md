@@ -597,6 +597,7 @@ expect(port.started).toEqual(["se.play"]);
 | D10 | 場の色変化とカウントダウンには音を割り当てない | `se.play` に含まれる／制限時間が存在しない |
 | D11 | **素材は自作（手続き生成）**。BGM は BPM 64 × 8 小節 = 30.000 秒ループ、`modern/tools/audio/make_audio.py` で再生成。試作は `modern/cache/audio-proto/`（追跡外） | 課金ゼロ・ライセンス管理ゼロ・継ぎ目とトーンを自分で決められる（§11） |
 | D12 | 効果音は**減衰する共振 + 帯域を絞ったノイズ**で作る（硬いクリックを使わない）。木質 / 空気+ベル / ベルアルペジオの 3 系統 | 「チル」の世界観に合わせる。硬質なカード音は方向性に反する（§11.3） |
+| D13 | **BGM は P3 upbeat（104BPM・30 秒ループ）を採用**（2026-11-30 試聴）。V1〜V3・P1/P2 は候補として保持 | ユーザー試聴で決定。テンポがあり対戦の進行に合う。§12 に実装方針 |
 
 ---
 
@@ -1052,6 +1053,117 @@ python3 modern/tools/audio/make_audio.py --variants P1 --stems /tmp/stems --wav-
 4. 判断は試聴で。数値は下限の担保までで、**どれが好みかは聴いて決めてほしい**。
 
 **未解決**: 84BPM 指定は 30.000 秒で小節に割り切れないため 88BPM にした（§11.10.1）。84 に戻すなら、ループ長を 28.571 秒（10 小節）にするか、継ぎ目が小節の途中に落ちることを受け入れるかの二択になる。
+
+---
+
+## 12. BGM の採用決定（P3 upbeat）と Phase 1 実装手順
+
+### 12.1 決定
+
+| 項目 | 内容 |
+|---|---|
+| 採用 | **P3 upbeat（104BPM）** |
+| 決定日 | 2026-11-30（ユーザー試聴） |
+| 理由 | テンポがあり、対戦のテンポに合う。チル寄りの V1〜V3 は落ち着きすぎる |
+| 保留 | V1〜V3（チル系）、P1 / P2 は**候補として残す**（差し替え可能な形で実装する） |
+| 正式ファイル | `bgm_P3upbeat_30s.mp3`（30.000 秒 / 352KB / ピーク -2.8dB 実測） |
+
+音量の微調整は Phase 1 の実機確認で行う（現時点のピーク -2.8dB は 96kbps モノラルの MP3 として妥当。ラウドネスを上げるより BGM 初期音量 0 のまま、ユーザーが上げたときに歪まないことを優先）。
+
+### 12.2 触るファイル（Phase 1・実装はまだしない）
+
+| ファイル | 役割 |
+|---|---|
+| `app/audio/audioCue.ts`（新規） | `deriveAudioCues(prev, next, viewerId)` 純粋関数。状態差分 → 鳴らす音の id 配列 |
+| `app/audio/audioCue.test.ts`（新規） | 上のユニットテスト（DOM 不要） |
+| `app/audio/audioSettings.ts`（新規） | 音量（SFX/BGM）と ON/OFF。`localStorage: numeris.audio.v1` |
+| `app/audio/AudioPort.ts`（新規） | 再生の抽象（`play(id)` / `setBgm` / `unlock`）。テストではスパイ実装に差し替え |
+| `app/audio/engine.ts`（新規） | `AudioContext` 1 個、`decodeAudioData`、`<audio loop>` を `createMediaElementSource` で合流、ダッキング |
+| `app/hooks/useGameAudio.ts`（新規） | ゲーム画面で `deriveAudioCues` の結果を `AudioPort` に流す |
+| `routes/game.$roomID/route.tsx` | `useGameAudio` の呼び出し（1 行）＋ BGM 開始/停止 |
+| `routes/rooms.$roomID/route.tsx` | 待機室で SFX を先読み（D9） |
+| `docs/audio-credits.md` | 「自作（`tools/audio/make_audio.py`）」1 行 |
+
+**触らない**: `wrangler.jsonc`、`package.json` の依存追加（Web Audio のみで完結）。
+
+### 12.3 音源の置き場所
+
+```
+public/bgm/p3-upbeat-30s.mp3      ← 正式版（P3）
+public/bgm/                       ← 将来の差し替え候補（V1〜V3 / P1 / P2）はここに置かない
+public/sfx/se.draw.mp3
+public/sfx/se.play.mp3
+public/sfx/se.deal.mp3
+public/sfx/se.ability.mp3
+public/sfx/se.win.mp3
+public/sfx/se.lose.mp3
+public/sfx/se.error.mp3
+public/sfx/ability/<abilityName>.mp3   ← Phase 2（22 種）
+```
+
+命名は `illust/` と揃える（`<abilityName>.png` と同じ規則）。`<audio preload>` を SSR HTML に置かない（D9）。
+
+### 12.4 初期音量
+
+- **SFX 0.6 / BGM 0（オフ）を維持**（D4）。BGM は自動再生ポリシーにも有利
+- ユーザーが BGM を上げたときのみ `<audio>` を `play()` する
+- ダッキング: `se.win` / `se.lose` の間だけ BGM を -6dB（`GainNode` の `linearRampToValueAtTime` 200ms）
+
+### 12.5 自動再生ポリシー
+
+1. 初回のユーザー操作（クリック / タップ / キー）で `AudioContext.resume()` と `unlock()` を 1 回だけ実行（`{ once: true }`）
+2. 以後は `state === "running"` を確認してから再生。`suspended` なら操作時に再試行
+3. BGM は「ユーザーが BGM を ON にした操作」と同じハンドラ内で `play()`（プロミス拒否は握りつぶさずログ）
+4. iOS Safari: `webkitAudioContext` フォールバックは不要（2026 時点で `AudioContext` あり）。`MediaElementAudioSourceNode` が失敗したら AudioBuffer 方式へ切替（U1）
+
+### 12.6 `prefers-reduced-motion` と「音を控える」設定の関係
+
+- **別物として扱う**。`prefers-reduced-motion` はアニメーションだけを止める（既存実装）。音は止めない
+- 音の抑制は独立した設定 `numeris.audio.v1` の `sfx: boolean` / `bgm: boolean` で行う
+- 将来 `prefers-reduced-motion: reduce` のときに「音も控える」提案をするなら、**既定は変えず**、初回にトグルを出す（勝手にミュートしない）
+
+### 12.7 テスト方法
+
+| 層 | 方法 |
+|---|---|
+| 判定ロジック | `deriveAudioCues(prev, next, viewerId)` の単体テスト。引いた / 出した / 変わった / 勝敗 / エラー / 自分の手番開始 の 6 系統 |
+| 再生 | `AudioPort` のスパイ実装（`calls: [{ id, at }]`）に差し替え、React をレンダリングせずフックの引数だけで検証できる形にする |
+| 観測 | 開発時のみ `data-audio-cue` 属性と `window.__audioLog`（D8）。本番では無効 |
+| 手動 | 実機チェックリスト（§7.6）。iOS は実機必須 |
+
+### 12.8 受け入れ条件（Phase 1）
+
+1. 待機室 → 対戦開始で **BGM が鳴らない**（BGM 初期値 0）
+2. 設定で BGM を ON にすると、**同じ操作の中で**鳴り始める（自動再生エラーが出ない）
+3. カードを引く / 出す / 効果発動 / 勝ち / 負け / エラー の 6 種で、**それぞれ対応する SE が 1 回だけ**鳴る（重複なし）
+4. 相手の操作では**自分の SE は鳴らない**（`viewerId` で判定）
+5. `deriveAudioCues` の単体テストが全通過（6 系統）
+6. `AudioPort` スパイで「鳴らす順序」が検証できる
+7. 設定が `localStorage` に保存され、リロードで復元される
+8. 待機室で SFX を先読みし、対戦開始後に **0 fetch**（DevTools で確認）
+9. `typecheck` / `test`（既存 125 件＋新規）/ `build` が通る
+
+### 12.9 リスク
+
+| リスク | 内容 | 対策 |
+|---|---|---|
+| iOS Safari | 初回操作以外での `AudioContext.resume()` が拒否される。`<audio>` + `MediaElementAudioSource` の組合せで無音になる報告がある | 解錠を 1 箇所に集約、失敗時は AudioBuffer 方式へ切替（U1）、実機で必ず確認 |
+| ループ継ぎ目 | 30 秒ループの境界でプツッと鳴る。MP3 はフレーム境界の都合で無音ギャップが出ることがある | 生成側で末尾を先頭にクロスフェード済み。`<audio loop>` で継ぎ目が出たら `loopStart/loopEnd` 付き AudioBuffer へ |
+| 容量 | BGM 1 本 352KB + SE 7 本 ≈ 0.42MB（実測ベース）。Phase 2 で 22 音を足すと +数百KB | 96kbps モノラル維持。Phase 2 は必要になった音だけ追加 |
+| 二重再生 | Realtime 再検証で同じ状態が 2 回届くと SE が重なる | `deriveAudioCues` は**状態差分**で判定し、同一状態では空配列を返す（テスト 3 で担保） |
+| 音量差 | 曲間・SE 間のラウドネス差で急に大きく聞こえる | 生成時にピーク -2.8dB へ正規化済み。ミックスバスに軽いコンプレッサ（任意） |
+
+### 12.10 想定工数（Phase 1）
+
+| 作業 | 見積り |
+|---|---|
+| `audioCue.ts` + テスト（6 系統） | 1.5 時間 |
+| `audioSettings.ts` + テスト | 0.5 時間 |
+| `AudioPort` + スパイ + `engine.ts`（解錠・decode・BGM 合流・ダッキング） | 2.5 時間 |
+| フック + 2 ルートへの配線 + 先読み | 1.0 時間 |
+| SE 8 本の生成・確認（`make_audio.py`） | 1.0 時間 |
+| 実機チェック（iOS 含む）と調整 | 1.5 時間 |
+| **合計** | **約 8 時間（1〜1.5 日）** |
 
 ---
 
