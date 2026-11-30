@@ -14,10 +14,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { AudioPort } from "../audio/AudioPort";
 import { type AudioCue, type GameAudioSnapshot, deriveAudioCues } from "../audio/audioCue";
 import type { AudioSettings } from "../audio/audioSettings";
-import { createAudioEngine } from "../audio/engine";
+import { createNullAudioPort } from "../audio/AudioPort";
 
-/** BGM を ON にしたときの音量（既定は 0 = オフ）。 */
-export const BGM_ON_VOLUME = 0.5;
+import { BGM_ON_VOLUME } from "../audio/providerController";
+
+/** @deprecated BGM は `audio/providerController` が持つ。互換のため再エクスポート。 */
+export { BGM_ON_VOLUME };
 
 /** 勝敗音のあいだ BGM を下げておく時間。 */
 export const WIN_DUCK_MS = 1200;
@@ -29,13 +31,15 @@ export type GameAudioSessionInput = {
   onSettingsChange?: (settings: AudioSettings) => void;
   /** false にすると鳴らさない（既定 true）。 */
   enabled?: boolean;
+  /** 自分の `AudioContext` を持つ場合だけ true（既定 true）。共有 engine では false。 */
+  ownsPort?: boolean;
 };
 
 export type GameAudioSession = {
   port: AudioPort;
   /** スナップショットの差分を鳴らす。鳴らした cue を返す（鳴らなければ空配列）。 */
   update(snapshot: GameAudioSnapshot | null): AudioCue[];
-  /** 音量を反映する。`bgm` の 0 ⇄ 正 の境目で `setBgm` を呼ぶ。 */
+  /** 音量を反映する（BGM の開始/停止は Provider が持つ）。 */
   applySettings(settings: AudioSettings): void;
   /** BGM を 0 ⇄ 0.5 で切り替え、新しい設定を返す。 */
   toggleBgm(): AudioSettings;
@@ -54,8 +58,8 @@ export function createGameAudioSession(input: GameAudioSessionInput): GameAudioS
   let settings: AudioSettings = { ...input.settings };
   let enabled = input.enabled ?? true;
   let prev: GameAudioSnapshot | null = null;
-  let bgmOn = false;
   let unlocked = false;
+  const ownsPort = input.ownsPort ?? true;
   let disposed = false;
 
   function update(snapshot: GameAudioSnapshot | null): AudioCue[] {
@@ -77,17 +81,11 @@ export function createGameAudioSession(input: GameAudioSessionInput): GameAudioS
     return cues;
   }
 
+  // BGM の開始/停止は Provider（`providerController`）が持つ。ここでは音量だけ反映する。
   function applySettings(next: AudioSettings): void {
     settings = { ...next };
     if (disposed || !enabled) return;
     port.setVolumes(settings);
-    if (settings.bgm > 0 && !bgmOn) {
-      bgmOn = true;
-      port.setBgm(true);
-    } else if (settings.bgm <= 0 && bgmOn) {
-      bgmOn = false;
-      port.setBgm(false);
-    }
   }
 
   function toggleBgm(): AudioSettings {
@@ -101,30 +99,18 @@ export function createGameAudioSession(input: GameAudioSessionInput): GameAudioS
     if (disposed || !enabled || unlocked) return;
     unlocked = true;
     await port.unlock();
-    // 保存済みの設定で BGM が ON のままでも、解錠後に鳴らす。
-    if (!bgmOn && settings.bgm > 0) {
-      bgmOn = true;
-      port.setBgm(true);
-    }
   }
 
   function setEnabled(next: boolean): void {
     if (disposed || enabled === next) return;
     enabled = next;
-    if (!enabled && bgmOn) {
-      bgmOn = false;
-      port.setBgm(false);
-    } else if (enabled && !bgmOn && settings.bgm > 0) {
-      bgmOn = true;
-      port.setBgm(true);
-    }
   }
 
   function dispose(): void {
     if (disposed) return;
     disposed = true;
-    bgmOn = false;
-    port.dispose();
+    // 共有 engine は閉じない（閉じるのは Provider のアンマウント時だけ）。
+    if (ownsPort) port.dispose();
   }
 
   return {
@@ -158,7 +144,7 @@ export type UseGameAudioResult = {
 };
 
 export function useGameAudio(input: UseGameAudioInput): UseGameAudioResult {
-  const [port] = useState<AudioPort>(() => input.port ?? createAudioEngine());
+  const [port] = useState<AudioPort>(() => input.port ?? createNullAudioPort());
   const sessionRef = useRef<GameAudioSession | null>(null);
   const settingsRef = useRef(input.settings);
   const onChangeRef = useRef(input.onSettingsChange);
@@ -179,6 +165,7 @@ export function useGameAudio(input: UseGameAudioInput): UseGameAudioResult {
       port,
       settings: settingsRef.current,
       enabled: enabledRef.current,
+      ownsPort: false,
       onSettingsChange: (next) => onChangeRef.current(next),
     });
     sessionRef.current = session;

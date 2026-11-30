@@ -49,6 +49,8 @@ import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
 import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
+import { useAudioEngine } from "../../audio/AudioProvider";
+import { BgmToggle } from "../../components/audio/BgmToggle";
 import { useGameAudio } from "../../hooks/useGameAudio";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
@@ -354,13 +356,15 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       window.__audioLog = [...(window.__audioLog ?? []), ...entries];
     }
   }, []);
-  const audio = useGameAudio({
+  // BGM は Provider（root）が持つ。ゲーム画面は効果音だけを鳴らす。
+  const audioEngine = useAudioEngine();
+  useGameAudio({
     snapshot: audioSnapshot,
     settings: audioSettings,
     onSettingsChange: handleAudioSettingsChange,
+    port: audioEngine,
     onCue: handleAudioCue,
   });
-  const bgmOn = audio.settings.bgm > 0;
 
   const handView = optimistic ? hand.filter((h) => h.card.id !== optimistic.removedId) : hand;
   // 配布中は「着地した枚数」だけ描く（飛んでいる間はスロットに置かない）。
@@ -1114,21 +1118,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </Pill>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={audio.toggleBgm}
-              aria-label="BGM オン/オフ"
-              aria-pressed={bgmOn}
-              title={bgmOn ? "BGM オン" : "BGM オフ"}
-              data-testid="bgm-toggle"
-              className={
-                bgmOn
-                  ? "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-accent bg-table-pill text-[15px] leading-none text-table-accent"
-                  : "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-border text-[15px] leading-none text-table-ink-muted hover:bg-table-pill"
-              }
-            >
-              ♪
-            </button>
+            <BgmToggle />
             <button
               type="button"
               onClick={() => setShowRules((v) => !v)}

@@ -3,6 +3,7 @@ import { useCallback, useEffect } from "react";
 import { Form, Link, href, redirect, useNavigate, useRevalidator } from "react-router";
 import type { AudioCueID } from "../../audio/audioCue";
 import { bgmPath, sfxPath } from "../../audio/engine";
+import { BgmToggle } from "../../components/audio/BgmToggle";
 import { InviteCard } from "../../components/game/InviteCard";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";

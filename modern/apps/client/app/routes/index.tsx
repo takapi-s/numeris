@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Form, Link, data, href, redirect, useRevalidator } from "react-router";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
+import { BgmToggle } from "../components/audio/BgmToggle";
 import { PageShell } from "../components/ui/PageShell";
 import { DeckService } from "../domain/DeckService";
 import { PlayerService } from "../domain/PlayerService";
@@ -259,6 +260,7 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
         </div>
 
         <nav className="flex items-center gap-2">
+          <BgmToggle />
           <Link
             to={href("/player/setup")}
             className="inline-flex items-center justify-center rounded-btn bg-table-pill px-3 py-2 text-sm font-medium text-table-ink border border-table-border backdrop-blur transition hover:bg-table-surface"

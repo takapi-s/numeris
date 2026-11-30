@@ -114,41 +114,34 @@ describe("createGameAudioSession（useGameAudio の心臓部）", () => {
     expect(port.duck).not.toHaveBeenCalled();
   });
 
-  it("bgm 0 → 0.5 で setBgm(true)、0.5 → 0 で setBgm(false)", () => {
+  it("ゲーム画面のフックは setBgm を呼ばない（BGM は Provider が持つ）", () => {
     const { port, session } = makeSession({ settings: { sfx: 0.6, bgm: 0 } });
 
     session.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
-    expect(port.setBgm).toHaveBeenCalledTimes(1);
-    expect(port.setBgm).toHaveBeenLastCalledWith(true);
-    expect(port.setVolumes).toHaveBeenLastCalledWith({ sfx: 0.6, bgm: 0.5 });
-
     session.applySettings({ sfx: 0.6, bgm: 0 });
-    expect(port.setBgm).toHaveBeenCalledTimes(2);
-    expect(port.setBgm).toHaveBeenLastCalledWith(false);
+
+    expect(port.setBgm).not.toHaveBeenCalled();
+    expect(port.setVolumes).toHaveBeenLastCalledWith({ sfx: 0.6, bgm: 0 });
   });
 
   it("正のまま音量だけ変わるときは setBgm を呼ばない", () => {
     const { port, session } = makeSession({ settings: { sfx: 0.6, bgm: 0.5 } });
-    // マウント時の反映で一度だけ ON になる（保存済みの設定を尊重する）。
     session.applySettings({ sfx: 0.6, bgm: 0.5 });
-    expect(port.setBgm).toHaveBeenCalledTimes(1);
-    port.setBgm.mockClear();
 
     session.applySettings({ sfx: 0.6, bgm: 0.3 });
     expect(port.setBgm).not.toHaveBeenCalled();
     expect(port.setVolumes).toHaveBeenLastCalledWith({ sfx: 0.6, bgm: 0.3 });
   });
 
-  it("toggleBgm は 0 → 0.5 → 0 で往復し、設定を返す", () => {
+  it("toggleBgm は設定を 0 ⇄ 0.5 で往復させ、BGM の再生は触らない", () => {
     const { port, onSettingsChange, session } = makeSession({ settings: { sfx: 0.6, bgm: 0 } });
 
     expect(session.toggleBgm()).toEqual({ sfx: 0.6, bgm: BGM_ON_VOLUME });
-    expect(port.setBgm).toHaveBeenLastCalledWith(true);
     expect(onSettingsChange).toHaveBeenLastCalledWith({ sfx: 0.6, bgm: BGM_ON_VOLUME });
 
     expect(session.toggleBgm()).toEqual({ sfx: 0.6, bgm: 0 });
-    expect(port.setBgm).toHaveBeenLastCalledWith(false);
     expect(onSettingsChange).toHaveBeenLastCalledWith({ sfx: 0.6, bgm: 0 });
+    expect(port.setBgm).not.toHaveBeenCalled();
   });
 
   it("unmount（dispose）で port.dispose を 1 回だけ呼び、以後は鳴らない", () => {
@@ -173,12 +166,11 @@ describe("createGameAudioSession（useGameAudio の心臓部）", () => {
     expect(port.unlock).toHaveBeenCalledTimes(1);
   });
 
-  it("保存済みの bgm が ON なら unlock 後に setBgm(true)", async () => {
+  it("unlock は setBgm を呼ばない（BGM は Provider が持つ）", async () => {
     const { port, session } = makeSession({ settings: { sfx: 0.6, bgm: 0.5 } });
     await session.unlock();
 
-    expect(port.setBgm).toHaveBeenCalledTimes(1);
-    expect(port.setBgm).toHaveBeenLastCalledWith(true);
+    expect(port.setBgm).not.toHaveBeenCalled();
   });
 
   it("enabled=false では鳴らさない", () => {

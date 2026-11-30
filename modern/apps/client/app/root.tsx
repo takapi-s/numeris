@@ -6,6 +6,7 @@ import {
   ScrollRestoration,
   isRouteErrorResponse,
 } from "react-router";
+import { AudioProvider } from "./audio/AudioProvider";
 import { ToastContainer } from "./components/Toast";
 
 import type { Route } from "./+types/root";
@@ -44,10 +45,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App({ loaderData }: Route.ComponentProps) {
   return (
-    <>
+    <AudioProvider>
       <Outlet />
       <ToastContainer />
-    </>
+    </AudioProvider>
   );
 }
 
