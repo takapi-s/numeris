@@ -273,10 +273,11 @@ describe("Game", () => {
     expect(next.status).toBe("playing");
     expect(next.winnerPlayerId).toBeNull();
     expect(next.hands.p1).toHaveLength(handBefore + 1);
-    expect(next.discardPile).toEqual([]);
-    expect(next.deck).toHaveLength(2);
+    // 場の一番上（discard-1）は残り、残り 2 枚が山札へ
+    expect(next.discardPile.map((c) => c.id)).toEqual(["discard-1"]);
+    expect(next.deck).toHaveLength(1);
     const drawn = next.hands.p1?.at(-1);
-    expect(["discard-1", "discard-2", "discard-3"]).toContain(drawn?.id);
+    expect(["discard-2", "discard-3"]).toContain(drawn?.id);
   });
 
   it("does not crown a non-actor whose hand is empty (actor-only winner)", () => {
@@ -309,6 +310,7 @@ describe("Game", () => {
 describe("任意ドローの制限", () => {
   it("1 ターンに 1 回だけ引ける", () => {
     const state = stateFor();
+    state.deck = [card("deck-a"), card("deck-b")];
     const game = Game.from(state, []);
     const before = state.hands.p1?.length ?? 0;
 
@@ -544,7 +546,7 @@ describe("リフレッシュ（効果ドロー）で誤って勝たない", () =
     expect(drawOneCard(state)).toBeNull();
 
     const played = refreshCard();
-    const dry = stateWith([], [played], []);
+    const dry = stateWith([], [played, card("left", "red", 3)], []);
     const game = Game.from(dry, refreshAbilities);
 
     game.playCard("p1", played.id);
@@ -609,5 +611,129 @@ describe("リフレッシュ（効果ドロー）で誤って勝たない", () =
     expect(game.getState().status).toBe("playing");
     expect(game.getState().winnerPlayerId).toBeNull();
     expect(game.getState().hands.p1?.length).toBe(1);
+  });
+});
+
+describe("再シャッフルは場の一番上を残す", () => {
+  const refreshAbilities: AbilityDefinition[] = [
+    { name: "refresh", title: "Refresh", onPlayEffects: [{ type: "discardThenDraw", discardN: 1, drawN: 1 }] },
+  ];
+
+  function stateWith(opts: {
+    deck: GameCard[];
+    hand: GameCard[];
+    discard: GameCard[];
+    other?: GameCard[];
+  }) {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("seed-1"), card("seed-2")],
+    });
+    state.hands.p1 = opts.hand;
+    state.hands.p2 = opts.other ?? [card("p2-a", "blue", 5)];
+    state.deck = opts.deck;
+    state.discardPile = opts.discard;
+    return state;
+  }
+
+  it("捨て札7枚で山札切れ → 場の一番上が残り、山札6枚で1枚引ける", () => {
+    const top = card("top", "red", 1);
+    const rest = [1, 2, 3, 4, 5, 6].map((n) => card(`d-${n}`, "green", n));
+    const state = stateWith({ deck: [], hand: [card("h1", "red", 2)], discard: [top, ...rest] });
+    const game = Game.from(state, refreshAbilities);
+
+    game.draw("p1");
+
+    const after = game.getState();
+    expect(after.discardPile[0]?.id).toBe("top");
+    expect(after.discardPile.length).toBe(1);
+    expect(after.deck.length).toBe(5);
+    expect(after.hands.p1?.length).toBe(2);
+  });
+
+  it("捨て札が1枚だけなら引けず、場は残り、上がりでもない", () => {
+    const top = card("only", "red", 1);
+    const state = stateWith({ deck: [], hand: [card("h1", "blue", 9)], discard: [top] });
+    const game = Game.from(state, refreshAbilities);
+
+    game.draw("p1");
+
+    const after = game.getState();
+    expect(after.discardPile[0]?.id).toBe("only");
+    expect(after.discardPile.length).toBe(1);
+    expect(after.hands.p1?.length).toBe(1);
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("リフレッシュで再シャッフルしても場の一番上は元のまま、手札は同枚数に戻る", () => {
+    const played = { id: "refresh-1", color: "blue" as const, number: 7, abilityName: "refresh" };
+    const top = card("top", "blue", 7);
+    const rest = [1, 2, 3].map((n) => card(`d-${n}`, "green", n));
+    const state = stateWith({
+      deck: [],
+      hand: [played, card("keep", "red", 3)],
+      discard: [top, ...rest],
+    });
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    const after = game.getState();
+    // 出した札が場の一番上になり、再シャッフルでも残る
+    expect(after.discardPile[0]?.id).toBe("refresh-1");
+    expect(after.discardPile.length).toBe(1);
+    // 1 枚引けた（捨てた 1 枚 + その他が山札へ）
+    expect(after.hands.p1?.length).toBe(1);
+    expect(after.status).toBe("playing");
+  });
+
+  it("再シャッフル後も出せる判定は場の一番上を基準にする", () => {
+    const top = card("top", "blue", 7);
+    const state = stateWith({
+      deck: [],
+      hand: [card("h1", "red", 2)],
+      discard: [top, card("d-1", "green", 1), card("d-2", "green", 2)],
+      other: [card("p2-a", "blue", 3), card("p2-b", "red", 9)],
+    });
+    const game = Game.from(state, refreshAbilities);
+
+    game.draw("p1"); // 山札を 1 枚作る（場は blue 7 のまま）
+    expect(game.getState().discardPile[0]?.id).toBe("top");
+
+    game.pass("p1");
+    // red 9 は場（blue 7）と合わないので出せない
+    expect(() => game.playCard("p2", "p2-b")).toThrow("Cannot play this card");
+    // blue 3 は色が合うので出せる
+    expect(() => game.playCard("p2", "p2-a")).not.toThrow();
+    expect(game.getState().discardPile[0]?.id).toBe("p2-a");
+  });
+
+  it("デッドロック判定は従来どおり引き分け（再シャッフル不能でも同じ）", () => {
+    const state = stateFor();
+    state.deck = [];
+    // 捨て札は場の一番上だけ = 再シャッフルできない（引けない）
+    state.discardPile = [card("top", "red", 1)];
+    for (const pid of ["p1", "p2", "p3"]) {
+      state.hands[pid] = [{ ...card(`${pid}-x`, "green", 9), abilityName: "reaper" }];
+    }
+    const reaperOnly: AbilityDefinition[] = [
+      { name: "reaper", title: "死神", canPlayRule: { type: "never" } },
+    ];
+    const game = Game.from(state, reaperOnly);
+
+    game.pass("p1");
+    game.pass("p2");
+    game.pass("p3");
+
+    const after = game.getState();
+    expect(after.status).toBe("draw");
+    expect(after.drawReason).toBe("deadlock");
+    expect(after.winnerPlayerId).toBeNull();
+    // 場の一番上は残ったまま
+    expect(after.discardPile[0]?.id).toBe("top");
   });
 });

@@ -207,7 +207,8 @@ export class Game {
 
   /** 山札か捨て札が残っていて、引く余地があるか。 */
   private canDrawAny(): boolean {
-    return this.state.deck.length > 0 || this.state.discardPile.length > 0;
+    // 場の一番上を残す仕様なので、捨て札 1 枚だけでは再シャッフルできない。
+    return this.state.deck.length > 0 || this.state.discardPile.length >= 2;
   }
 
   /**

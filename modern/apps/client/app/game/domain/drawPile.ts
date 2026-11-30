@@ -13,13 +13,18 @@ function shuffle<T>(cards: T[]): T[] {
 }
 
 /**
- * 山札が空なら捨て札をシャッフルして山札へ戻す。
- * 捨て札も空なら false（引けない）。
+ * 山札が空なら、**場の一番上（`discardPile[0]`）を残して**残りをシャッフルし山札へ戻す。
+ *
+ * 全部戻すと場が空になり、次の人がどのカードでも出せる状態になってしまうため。
+ * 残す札が無い（捨て札が 1 枚以下）なら false（＝引けない。上がりではない）。
  */
 export function reshuffleDiscardIntoDeck(state: GameState): boolean {
-  if (state.discardPile.length === 0) return false;
-  state.deck = shuffle(state.discardPile);
-  state.discardPile = [];
+  const top = state.discardPile[0];
+  if (!top) return false;
+  const rest = state.discardPile.slice(1);
+  if (rest.length === 0) return false;
+  state.deck = shuffle(rest);
+  state.discardPile = [top];
   return true;
 }
 
