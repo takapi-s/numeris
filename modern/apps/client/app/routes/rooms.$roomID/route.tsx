@@ -192,6 +192,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
           </h1>
         </div>
         <div className="flex items-center gap-2">
+          <BgmToggle />
           <Link to={href("/")}>
             <Button variant="secondary" size="sm" type="button">
               Home
