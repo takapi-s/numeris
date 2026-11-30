@@ -14,6 +14,14 @@ export class RoomService {
   async joinRoomByPublicId(roomPublicId: string, playerId: string) {
     const room = await this.rooms.getRoomByIdentifier(roomPublicId);
     if (!room) throw new Response("Room not found", { status: 404 });
+    // 進行中の途中参加は拒否する。turnOrder と hands が食い違う状態を作らない
+    // （既存メンバーの再入室・リロードは通す）。
+    if (room.status === "in_game") {
+      const seats = await this.rooms.listRoomPlayers(room.id);
+      if (!seats.some((seat) => seat.playerId === playerId)) {
+        throw new Response("このルームは対戦中です", { status: 400 });
+      }
+    }
     await this.rooms.joinRoom(room.id, playerId, room.ownerPlayerId === playerId);
     return room;
   }

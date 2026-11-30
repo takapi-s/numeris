@@ -278,7 +278,7 @@ describe("Game", () => {
     expect(["discard-1", "discard-2", "discard-3"]).toContain(drawn?.id);
   });
 
-  it("detects another player reaching zero cards, not only the actor", () => {
+  it("does not crown a non-actor whose hand is empty (actor-only winner)", () => {
     const state = stateFor();
     state.hands.p2 = [];
     const playable = firstCard(state);
@@ -288,8 +288,9 @@ describe("Game", () => {
 
     game.playCard("p1", playable.id);
 
-    expect(game.getState().status).toBe("finished");
-    expect(game.getState().winnerPlayerId).toBe("p2");
+    // 勝者になれるのは「そのプレイで 0 枚になった本人」だけ。
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
   });
 
   it("normalizes legacy states without status fields", () => {
@@ -389,5 +390,92 @@ describe("任意ドローの制限", () => {
     expect(game.getState().status).toBe("playing");
     expect(game.getState().hasDrawnThisTurn).toBe(false);
     expect(game.getState().currentTurnPlayerId).toBe("p2");
+  });
+});
+
+describe("勝利判定の防御（hands のキー欠損・途中参加）", () => {
+  const playable = card("play-1", "red", 1);
+
+  /** p1 が 2 枚、p2 が 1 枚。場は red 1（p1 の playable が出せる）。 */
+  function base() {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("d1"), card("d2"), card("d3"), card("d4"), card("d5"), card("d6")],
+    });
+    state.hands.p1 = [playable, card("p1-keep", "red", 1)];
+    state.hands.p2 = [card("p2-a", "blue", 5)];
+    state.discardPile = [card("top", "red", 1)];
+    return state;
+  }
+
+  it("hands にキーが無いプレイヤーが turnOrder に居ても勝者にならない", () => {
+    const state = base();
+    state.turnOrder = ["p1", "p2", "ghost"];
+    const game = Game.from(state, abilities);
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+  });
+
+  it("最後の 1 枚を出した本人が勝つ", () => {
+    const state = base();
+    state.hands.p1 = [playable];
+    const game = Game.from(state, abilities);
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().status).toBe("finished");
+    expect(game.getState().winnerPlayerId).toBe("p1");
+  });
+
+  it("同時上がりは引き分け（両者の手札が 0 枚）", () => {
+    const state = base();
+    state.hands.p1 = [playable];
+    state.hands.p2 = [];
+    const game = Game.from(state, abilities);
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().status).toBe("draw");
+    expect(game.getState().winnerPlayerId).toBeNull();
+    expect(game.getState().drawReason).toBe("simultaneous");
+  });
+
+  it("途中参加（キー欠損）がターン順の先頭でも勝者にならない", () => {
+    const state = base();
+    state.turnOrder = ["ghost", "p1", "p2"];
+    const game = Game.from(state, abilities);
+
+    game.playCard("p1", playable.id);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+  });
+
+  it("hands のキー欠損を空配列で補完しない（同じ誤判定を作らない）", () => {
+    const state = base();
+    state.turnOrder = ["p1", "p2", "ghost"];
+    const game = Game.from(state, abilities);
+
+    expect("ghost" in game.getState().hands).toBe(false);
+    expect("p1" in game.getState().hands).toBe(true);
+  });
+
+  it("Game.from で再構築しても status と winner が変わらない", () => {
+    const state = base();
+    state.hands.p1 = [playable];
+    const finished = Game.from(state, abilities);
+    finished.playCard("p1", playable.id);
+    const snapshot = finished.getState();
+
+    const rebuilt = Game.from(structuredClone(snapshot), abilities).getState();
+
+    expect(rebuilt.status).toBe("finished");
+    expect(rebuilt.winnerPlayerId).toBe("p1");
   });
 });

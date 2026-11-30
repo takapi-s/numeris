@@ -2,6 +2,18 @@ import { applyOnPlay, applyTraitsOnTurnStart, canPlayWithTraits } from "../abili
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import type { DrawReason, GameCard, GameState, GameStatus } from "./GameState";
 
+let warnedMissingHands = false;
+
+/** 進行不能につながる不整合は、調査できるように 1 回だけ警告する。 */
+function warnMissingHands(playerIds: string[]): void {
+  if (warnedMissingHands) return;
+  warnedMissingHands = true;
+  if (typeof console === "undefined") return;
+  console.warn(
+    `[game] turnOrder に居るが hand が無いプレイヤー: ${playerIds.join(", ")}（勝者判定から除外します）`,
+  );
+}
+
 function normalizeState(state: GameState): GameState {
   const legacyState = state as GameState & {
     status?: GameStatus;
@@ -13,6 +25,17 @@ function normalizeState(state: GameState): GameState {
     lastPassed?: { playerId: string; displayName: string; turnNumber: number } | null;
     finishReason?: "player_left" | null;
   };
+  // hands は配列だけを残す。turnOrder に居るのに hands が無い人へ
+  // 空配列を埋めると「手札 0 枚＝勝者」の誤判定を再生産するので埋めない。
+  const rawHands = (legacyState.hands ?? {}) as Record<string, unknown>;
+  const hands: Record<string, GameCard[]> = {};
+  for (const [playerId, value] of Object.entries(rawHands)) {
+    if (Array.isArray(value)) hands[playerId] = value as GameCard[];
+  }
+  legacyState.hands = hands;
+  const missingHands = (legacyState.turnOrder ?? []).filter((pid) => !(pid in hands));
+  if (missingHands.length > 0) warnMissingHands(missingHands);
+
   legacyState.status ??= "playing";
   legacyState.winnerPlayerId ??= null;
   legacyState.drawReason ??= null;
@@ -144,9 +167,9 @@ export class Game {
         })
       : { skipNext: false, extraTurn: false };
 
-    // legacy と同じく、プレイした本人だけでなく turnOrder 全員の手札を走査する。
     this.markProgress();
-    this.resolveHands();
+    // 勝者になれるのは「このプレイで 0 枚になった本人」だけ（他人の空手札は見ない）。
+    this.resolveHands(actorPlayerId);
     if (this.state.status !== "playing") return;
 
     // 「もう一度」は手番を進めないが、新しい手番として任意ドローは引き直せる。
@@ -206,11 +229,23 @@ export class Game {
   /**
    * 手札が 0 枚になった人を調べる。
    * 1 人だけなら勝者、2 人以上なら同時上がりとして引き分け。
+   *
+   * - `hands` にキーが無い（配列でない）プレイヤーは**対象外**。
+   *   欠損を「0 枚」と解釈すると、途中参加や古い状態で誤って勝者になる。
+   * - `actorPlayerId` を渡したときは「そのプレイで 0 枚になった人」だけを勝者にする。
    */
-  private resolveHands(): void {
-    const emptyHands = this.state.turnOrder.filter(
-      (playerId) => (this.state.hands[playerId] ?? []).length === 0,
-    );
+  private resolveHands(actorPlayerId?: string): void {
+    const hands = this.state.hands ?? {};
+    if (actorPlayerId !== undefined) {
+      const actorHand = hands[actorPlayerId];
+      if (!Array.isArray(actorHand) || actorHand.length > 0) return;
+    }
+
+    // 手札が「配列として存在する」人だけを走査する（キー欠損は 0 枚ではない）。
+    const emptyHands = this.state.turnOrder.filter((playerId) => {
+      const hand = hands[playerId];
+      return Array.isArray(hand) && hand.length === 0;
+    });
     if (emptyHands.length === 0) return;
 
     if (emptyHands.length === 1) {
