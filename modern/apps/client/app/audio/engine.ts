@@ -86,7 +86,6 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let ctx: ContextLike | null = options.ctx ?? null;
   let disposed = false;
   let warned = false;
-  let unlocked: Promise<void> | null = null;
 
   let sfxGain: GainLike | null = null;
   let bgmGain: GainLike | null = null;
@@ -276,20 +275,19 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     if (bgmGain) bgmGain.gain.value = bgmOn ? volumes.bgm : 0;
   }
 
+  // 自動再生ポリシーで resume が失敗しても、次の操作でもう一度試せるようにする。
+  // すでに running なら何もしない（操作のたびに呼ばれても無駄な resume をしない）。
   async function unlock(): Promise<void> {
     if (disposed) return;
-    if (unlocked) return unlocked;
     const context = makeContext();
     if (!context) return;
     ensureGains(context);
-    unlocked = (async () => {
-      try {
-        if (context.state !== "running") await context.resume();
-      } catch (error) {
-        warnOnce(`AudioContext を解錠できませんでした: ${String(error)}`);
-      }
-    })();
-    return unlocked;
+    if (context.state === "running") return;
+    try {
+      await context.resume();
+    } catch (error) {
+      warnOnce(`AudioContext を解錠できませんでした: ${String(error)}`);
+    }
   }
 
   function dispose(): void {

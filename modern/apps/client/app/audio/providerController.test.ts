@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AudioPort } from "./AudioPort";
+import { AUDIO_DEFAULTS } from "./audioSettings";
 import { BGM_ON_VOLUME, bgmTransition, createAudioProviderController } from "./providerController";
 
 function spyPort() {
@@ -14,7 +15,7 @@ function spyPort() {
   return port;
 }
 
-function makeController(initial = { sfx: 0.6, bgm: 0 }) {
+function makeController(initial = { sfx: 0.6, bgm: BGM_ON_VOLUME }) {
   const port = spyPort();
   const persist = vi.fn();
   const controller = createAudioProviderController({ port, initialSettings: initial, persist });
@@ -31,16 +32,16 @@ describe("bgmTransition", () => {
 });
 
 describe("createAudioProviderController", () => {
-  it("bgm 0 → 0.5 で setBgm(true) が 1 回だけ", () => {
-    const { port, controller } = makeController();
+  it("bgm 0 → 0.3 で setBgm(true) が 1 回だけ", () => {
+    const { port, controller } = makeController({ sfx: 0.6, bgm: 0 });
     controller.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     expect(port.setBgm).toHaveBeenCalledTimes(1);
     expect(port.setBgm).toHaveBeenLastCalledWith(true);
   });
 
-  it("bgm 0.5 → 0 で setBgm(false) が 1 回だけ", () => {
-    const { port, controller } = makeController({ sfx: 0.6, bgm: 0.5 });
-    controller.applySettings({ sfx: 0.6, bgm: 0.5 });
+  it("bgm 0.3 → 0 で setBgm(false) が 1 回だけ", () => {
+    const { port, controller } = makeController({ sfx: 0.6, bgm: BGM_ON_VOLUME });
+    controller.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     expect(port.setBgm).toHaveBeenCalledTimes(1);
     port.setBgm.mockClear();
 
@@ -50,20 +51,20 @@ describe("createAudioProviderController", () => {
   });
 
   it("同じ設定を何度反映しても setBgm を呼ばない（画面遷移で途切れない根拠）", () => {
-    const { port, controller } = makeController({ sfx: 0.6, bgm: 0.5 });
-    controller.applySettings({ sfx: 0.6, bgm: 0.5 });
+    const { port, controller } = makeController({ sfx: 0.6, bgm: BGM_ON_VOLUME });
+    controller.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     port.setBgm.mockClear();
 
     // 画面が変わるたびに Provider の effect は走らないが、走ってもこの関数は同じ設定を反映する
-    for (let i = 0; i < 5; i += 1) controller.applySettings({ sfx: 0.6, bgm: 0.5 });
+    for (let i = 0; i < 5; i += 1) controller.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
 
     expect(port.setBgm).not.toHaveBeenCalled();
     expect(port.setVolumes).toHaveBeenCalled();
   });
 
   it("正のまま音量だけ変わるときは setBgm を呼ばない", () => {
-    const { port, controller } = makeController({ sfx: 0.6, bgm: 0.5 });
-    controller.applySettings({ sfx: 0.6, bgm: 0.5 });
+    const { port, controller } = makeController({ sfx: 0.6, bgm: BGM_ON_VOLUME });
+    controller.applySettings({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     port.setBgm.mockClear();
 
     controller.applySettings({ sfx: 0.3, bgm: 0.8 });
@@ -78,22 +79,31 @@ describe("createAudioProviderController", () => {
     expect(port.dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("unlock は画面が変わっても 1 回だけ（2 回呼んでも port.unlock 1 回）", async () => {
+  it("unlock 失敗後に次の操作で再試行する（2 回呼べば port.unlock も 2 回）", async () => {
     const { port, controller } = makeController();
     await controller.unlock();
     await controller.unlock();
-    expect(port.unlock).toHaveBeenCalledTimes(1);
+    expect(port.unlock).toHaveBeenCalledTimes(2);
+    // BGM の開始は 1 回だけ（多重 start しない）
+    expect(port.setBgm).toHaveBeenCalledTimes(1);
+  });
+
+  it("既定オン（保存値なし）で setBgm(true) が 1 回だけ", () => {
+    const { port, controller } = makeController(AUDIO_DEFAULTS);
+    controller.applySettings(AUDIO_DEFAULTS);
+    expect(port.setBgm).toHaveBeenCalledTimes(1);
+    expect(port.setBgm).toHaveBeenLastCalledWith(true);
   });
 
   it("保存済みの bgm が正なら unlock 後に setBgm(true) を 1 回", async () => {
-    const { port, controller } = makeController({ sfx: 0.6, bgm: 0.5 });
+    const { port, controller } = makeController({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     await controller.unlock();
     expect(port.setBgm).toHaveBeenCalledTimes(1);
     expect(port.setBgm).toHaveBeenLastCalledWith(true);
   });
 
-  it("toggleBgm は 0 ⇄ 0.5 を往復し、設定を保存する", () => {
-    const { port, persist, controller } = makeController();
+  it("toggleBgm は 0.3 ⇄ 0 を往復し、設定を保存する", () => {
+    const { port, persist, controller } = makeController({ sfx: 0.6, bgm: 0 });
 
     expect(controller.toggleBgm()).toEqual({ sfx: 0.6, bgm: BGM_ON_VOLUME });
     expect(port.setBgm).toHaveBeenLastCalledWith(true);

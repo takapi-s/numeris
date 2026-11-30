@@ -22,9 +22,9 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
 }
 
 describe("audioSettings", () => {
-  it("既定は SFX 0.6 / BGM 0", () => {
-    expect(AUDIO_DEFAULTS).toEqual({ sfx: 0.6, bgm: 0 });
-    expect(loadAudioSettings(memoryStorage())).toEqual({ sfx: 0.6, bgm: 0 });
+  it("既定は SFX 0.6 / BGM 0.3（既定オン）", () => {
+    expect(AUDIO_DEFAULTS).toEqual({ sfx: 0.6, bgm: 0.3 });
+    expect(loadAudioSettings(memoryStorage())).toEqual({ sfx: 0.6, bgm: 0.3 });
   });
 
   it("保存した値を読み戻せる", () => {
@@ -44,19 +44,19 @@ describe("audioSettings", () => {
     const store = memoryStorage({
       [AUDIO_STORAGE_KEY]: JSON.stringify({ sfx: -1, bgm: 2 }),
     });
-    expect(loadAudioSettings(store)).toEqual({ sfx: 0.6, bgm: 0 });
+    expect(loadAudioSettings(store)).toEqual({ sfx: 0.6, bgm: 0.3 });
 
     const strings = memoryStorage({
       [AUDIO_STORAGE_KEY]: JSON.stringify({ sfx: "abc", bgm: null }),
     });
-    expect(loadAudioSettings(strings)).toEqual({ sfx: 0.6, bgm: 0 });
+    expect(loadAudioSettings(strings)).toEqual({ sfx: 0.6, bgm: 0.3 });
   });
 
   it("片方だけ壊れていても、もう片方は読める", () => {
     const store = memoryStorage({
       [AUDIO_STORAGE_KEY]: JSON.stringify({ sfx: 0.25, bgm: "loud" }),
     });
-    expect(loadAudioSettings(store)).toEqual({ sfx: 0.25, bgm: 0 });
+    expect(loadAudioSettings(store)).toEqual({ sfx: 0.25, bgm: 0.3 });
   });
 
   it("storage が無くても例外を投げず既定を返す", () => {

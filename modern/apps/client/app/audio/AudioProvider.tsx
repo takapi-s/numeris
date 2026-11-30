@@ -47,8 +47,10 @@ export function AudioProvider({
     const onGesture = () => {
       void controller.unlock();
     };
-    window.addEventListener("pointerdown", onGesture, { once: true, capture: true });
-    window.addEventListener("keydown", onGesture, { once: true, capture: true });
+    // 自動再生ポリシーで 1 回目が失敗することがあるため、once にしない。
+    // 成功後は engine が running を見て即返る。
+    window.addEventListener("pointerdown", onGesture, { capture: true });
+    window.addEventListener("keydown", onGesture, { capture: true });
 
     return () => {
       window.removeEventListener("pointerdown", onGesture, { capture: true });

@@ -588,7 +588,7 @@ expect(port.started).toEqual(["se.play"]);
 | D1 | 効果音は Web Audio API、BGM は `<audio loop>` + `createMediaElementSource`。`AudioContext` は 1 つを共有 | 効果音は同時発音と精度、BGM はメモリ（PCM 化を避ける） |
 | D2 | スプライト化しない（個別ファイル） | 差分更新・精度・実装コスト。40 本程度ならリクエスト数は問題にならない |
 | D3 | 音の判定は純粋関数 `deriveAudioCues(prev, next, viewerId)` に集約 | vitest が node 環境で DOM が無い。既存の `animation.ts` / `selection.ts` と同じ方針 |
-| D4 | 初期値は SFX 0.6 / BGM 0（オフ）。`localStorage: numeris.audio.v1` | BGM の意図しない自動再生を避ける。SFX は操作の結果なので許容 |
+| D4 | 初期値は SFX 0.6 / BGM **0.3（オン）**。`localStorage: numeris.audio.v1` | 2026-11-30 にユーザー判断で既定オンへ変更。0.5 ではなく 0.3 にして初訪問で大きすぎない音量にし、ブラウザの自動再生ポリシーで実際に鳴るのは最初の操作後 |
 | D5 | MP3 96kbps モノラル単一形式 | 全ブラウザで確実。Opus は Safari の対応が新しく、`canPlayType` の歴史的な不整合がある |
 | D6 | 素材は CC0 のみ。CC BY / BY-SA / BY-NC は入れない。台帳は `docs/audio-credits.md` | 表示義務の管理コストをゼロにする。後で公開範囲を変えても破綻しない |
 | D7 | 22 種のアビリティ音は Phase 2 で固有音（`public/sfx/ability/<abilityName>.mp3`）。Phase 1 は共通 1 音 | 素材調達とレビューを段階化。命名は `illust/` と揃える |
@@ -1197,6 +1197,18 @@ cp modern/cache/audio-proto/bgm_P3upbeat_30s.mp3 modern/apps/client/public/bgm/p
 `make_audio.py` の既定出力は `cache/audio-proto/` のまま（試作の置き場として維持）。
 `public/` へ直接出すのは `make_sfx.py`（`--out` で変更可）。BGM は試作から
 コピーする 2 段構えにした（採用済みファイルを同一手順で再現できることを優先）。
+
+---
+
+## 14. 既定オンの実装メモ（2026-11-30）
+
+- `AUDIO_DEFAULTS.bgm = AUDIO_BGM_ON_LEVEL = 0.3`。トグルは `0.3 ⇄ 0`
+- 既定オンでも**自動再生ポリシー**のため、音が出るのは最初のクリック / キー入力の後
+- `AudioPort.unlock()` は「操作のたびに呼べる」契約にした。`AudioContext` が
+  `running` なら即返し、`suspended` なら `resume()` を再試行する（1 回で諦めない）
+- `AudioProvider` のジェスチャ購読は `{ once: true }` を外した。成功後の呼び出しは
+  engine 側で無害に戻る
+- BGM の開始（`setBgm(true)`）は Provider の 1 箇所だけで、画面遷移では呼ばない
 
 ---
 

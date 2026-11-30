@@ -6,10 +6,10 @@
  */
 
 import type { AudioPort } from "./AudioPort";
-import type { AudioSettings } from "./audioSettings";
+import { AUDIO_BGM_ON_LEVEL, type AudioSettings } from "./audioSettings";
 
-/** BGM を ON にしたときの音量（既定は 0 = オフ）。 */
-export const BGM_ON_VOLUME = 0.5;
+/** BGM を ON にしたときの音量（既定オン）。 */
+export const BGM_ON_VOLUME = AUDIO_BGM_ON_LEVEL;
 
 export type BgmTransition = "start" | "stop" | null;
 
@@ -33,7 +33,7 @@ export type AudioProviderController = {
   applySettings(next: AudioSettings): AudioSettings;
   /** BGM を 0 ⇄ 0.5 で切り替えて保存する。 */
   toggleBgm(): AudioSettings;
-  /** 初回のユーザー操作で呼ぶ。2 回目以降は何もしない。 */
+  /** ユーザー操作のたびに呼ぶ。成功後の呼び出しは engine 側で即返る。 */
   unlock(): Promise<void>;
   /** Provider のアンマウント時に 1 回だけ呼ぶ。 */
   dispose(): void;
@@ -48,7 +48,7 @@ export function createAudioProviderController(
   // 保存済み設定で bgm が正なら「最初の applySettings」で 0→正 の start になる。
   let bgmLevel = 0;
   let bgmOn = false;
-  let unlocked: Promise<void> | null = null;
+  let unlockAttempts = 0;
   let disposed = false;
 
   function applySettings(next: AudioSettings): AudioSettings {
@@ -77,19 +77,17 @@ export function createAudioProviderController(
     return applied;
   }
 
-  function unlock(): Promise<void> {
-    if (disposed) return Promise.resolve();
-    if (unlocked) return unlocked;
-    unlocked = (async () => {
-      await port.unlock();
-      // 保存済みの設定で BGM が ON なら、解錠後に開始する。
-      if (!bgmOn && settings.bgm > 0) {
-        bgmOn = true;
-        bgmLevel = settings.bgm;
-        port.setBgm(true);
-      }
-    })();
-    return unlocked;
+  // 自動再生ポリシーで失敗することがあるため、操作のたびに試す（成功後は
+  // engine 側が running を見て即座に返るので、無駄な resume にはならない）。
+  async function unlock(): Promise<void> {
+    if (disposed) return;
+    unlockAttempts += 1;
+    await port.unlock();
+    if (!bgmOn && settings.bgm > 0) {
+      bgmOn = true;
+      bgmLevel = settings.bgm;
+      port.setBgm(true);
+    }
   }
 
   function dispose(): void {

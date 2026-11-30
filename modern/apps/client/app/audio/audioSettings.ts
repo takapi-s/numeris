@@ -7,7 +7,11 @@
 
 export type AudioSettings = { sfx: number; bgm: number };
 
-export const AUDIO_DEFAULTS: AudioSettings = { sfx: 0.6, bgm: 0 };
+/** BGM を ON にしたときの既定音量（初訪問で大きすぎない 0.3）。 */
+export const AUDIO_BGM_ON_LEVEL = 0.3;
+
+/** 既定は BGM オン（0.3）。自動再生ポリシーのため、実際に鳴るのは最初の操作後。 */
+export const AUDIO_DEFAULTS: AudioSettings = { sfx: 0.6, bgm: AUDIO_BGM_ON_LEVEL };
 
 export const AUDIO_STORAGE_KEY = "numeris.audio.v1";
 
