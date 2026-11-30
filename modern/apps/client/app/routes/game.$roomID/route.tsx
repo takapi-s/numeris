@@ -1,6 +1,13 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Form, data, href, redirect, useNavigation, useRevalidator, useSubmit } from "react-router";
+import type { AudioCue, AudioCueID, GameAudioSnapshot } from "../../audio/audioCue";
+import {
+  AUDIO_DEFAULTS,
+  type AudioSettings,
+  loadAudioSettings,
+  saveAudioSettings,
+} from "../../audio/audioSettings";
 import { CardFlight, type FlightSpec } from "../../components/game/CardFlight";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
@@ -42,8 +49,16 @@ import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
 import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
+import { useGameAudio } from "../../hooks/useGameAudio";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
+
+declare global {
+  interface Window {
+    /** 開発時だけ: 鳴らした cue の記録（実機確認用）。 */
+    __audioLog?: Array<{ id: AudioCueID; at: number }>;
+  }
+}
 
 export const meta: Route.MetaFunction = () => [{ title: "TABLE" }];
 
@@ -284,6 +299,68 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     () => describeHand(state, me.playerId, abilitiesByName),
     [state, me.playerId, abilitiesByName],
   );
+
+  // 音: 設定は localStorage に持つ。BGM は既定オフ（0）。
+  const [audioSettings, setAudioSettings] = useState<AudioSettings>(AUDIO_DEFAULTS);
+  // localStorage はクライアントでしか読めないので、マウント後に読み直す（SSR と食い違わせない）。
+  useEffect(() => {
+    setAudioSettings(loadAudioSettings());
+  }, []);
+  const handleAudioSettingsChange = useCallback((next: AudioSettings) => {
+    setAudioSettings(next);
+    saveAudioSettings(next);
+  }, []);
+
+  // ability を鳴らす判定は「自分の手札の abilityName が変わったか」で行う。
+  // 1 つ前の手札を ref に持ち、state の差分から lastEvent を決める。
+  const prevMineForAudio = useRef<GameCard[] | null>(null);
+  const audioSnapshot = useMemo<GameAudioSnapshot | null>(() => {
+    if (!state) return null;
+    const mine = state.hands?.[me.playerId] ?? [];
+    const before = prevMineForAudio.current;
+    // 同じ配列を 2 回評価したとき（再計算）は「変化なし」にする。
+    const abilityChanged =
+      before !== null &&
+      before !== mine &&
+      mine.some((card) => {
+        const prevCard = before.find((c) => c.id === card.id);
+        return (
+          prevCard !== undefined && (prevCard.abilityName ?? null) !== (card.abilityName ?? null)
+        );
+      });
+    prevMineForAudio.current = mine;
+    return {
+      selfPlayerId: me.playerId,
+      handCount: mine.length,
+      deckCount: state.deck.length,
+      discardPileId: state.discardPile?.[0]?.id ?? null,
+      turnPlayerId: state.currentTurnPlayerId ?? null,
+      isSelfTurn: state.currentTurnPlayerId === me.playerId,
+      winnerPlayerId: state.winnerPlayerId ?? null,
+      turnNumber: state.turnNumber,
+      lastEvent: before === null ? "none" : abilityChanged ? "ability" : "play",
+    };
+  }, [state, me.playerId]);
+
+  // 直近に鳴らした cue。DOM の data-audio-cue と（開発時のみ）window.__audioLog に出す。
+  const [lastAudioCue, setLastAudioCue] = useState<AudioCueID | null>(null);
+  const handleAudioCue = useCallback((cues: AudioCue[]) => {
+    const last = cues[cues.length - 1];
+    if (!last) return;
+    setLastAudioCue(last.id);
+    if (import.meta.env.DEV && typeof window !== "undefined") {
+      const at = Date.now();
+      const entries = cues.map((cue) => ({ id: cue.id, at }));
+      window.__audioLog = [...(window.__audioLog ?? []), ...entries];
+    }
+  }, []);
+  const audio = useGameAudio({
+    snapshot: audioSnapshot,
+    settings: audioSettings,
+    onSettingsChange: handleAudioSettingsChange,
+    onCue: handleAudioCue,
+  });
+  const bgmOn = audio.settings.bgm > 0;
 
   const handView = optimistic ? hand.filter((h) => h.card.id !== optimistic.removedId) : hand;
   // 配布中は「着地した枚数」だけ描く（飛んでいる間はスロットに置かない）。
@@ -1018,6 +1095,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       <div
         className="relative shrink-0 bg-table-bg"
         data-dragging={drag ? "true" : undefined}
+        data-audio-cue={lastAudioCue ?? undefined}
         style={{
           width: 1440,
           height: 900,
@@ -1036,6 +1114,21 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </Pill>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={audio.toggleBgm}
+              aria-label="BGM オン/オフ"
+              aria-pressed={bgmOn}
+              title={bgmOn ? "BGM オン" : "BGM オフ"}
+              data-testid="bgm-toggle"
+              className={
+                bgmOn
+                  ? "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-accent bg-table-pill text-[15px] leading-none text-table-accent"
+                  : "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-border text-[15px] leading-none text-table-ink-muted hover:bg-table-pill"
+              }
+            >
+              ♪
+            </button>
             <button
               type="button"
               onClick={() => setShowRules((v) => !v)}

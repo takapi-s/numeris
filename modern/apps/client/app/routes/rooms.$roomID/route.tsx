@@ -1,10 +1,9 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect } from "react";
 import { Form, Link, href, redirect, useNavigate, useRevalidator } from "react-router";
+import type { AudioCueID } from "../../audio/audioCue";
+import { bgmPath, sfxPath } from "../../audio/engine";
 import { InviteCard } from "../../components/game/InviteCard";
-
-/** 5 席ぶんの固定スロット（key に index を使わない）。 */
-const SEAT_SLOTS = ["seat-1", "seat-2", "seat-3", "seat-4", "seat-5"];
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
@@ -16,6 +15,12 @@ import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import { RoomRepository } from "../../domain/repositories/RoomRepository";
 import { supabaseBrowser } from "../../lib/supabase.client";
 import type { Route } from "./+types/route";
+
+/** 5 席ぶんの固定スロット（key に index を使わない）。 */
+const SEAT_SLOTS = ["seat-1", "seat-2", "seat-3", "seat-4", "seat-5"];
+
+/** 対戦画面で鳴らす音（先読みの対象）。 */
+const PRELOAD_CUES: AudioCueID[] = ["deal", "draw", "play", "ability", "win", "lose", "error"];
 
 export const meta: Route.MetaFunction = () => [{ title: "Room" }];
 
@@ -143,6 +148,13 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
       navigate(href("/game/:roomID", { roomID: room.code }));
     }
   }, [room.status, room.code, navigate]);
+
+  // 対戦画面で使う音源を先にブラウザキャッシュへ載せる。
+  // 音源が未配置でも 404 で終わるだけで、画面は落とさない。
+  useEffect(() => {
+    const urls = [bgmPath(), ...PRELOAD_CUES.map((id) => sfxPath(id))];
+    for (const url of urls) void fetch(url).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (room.status === "in_game") return;
