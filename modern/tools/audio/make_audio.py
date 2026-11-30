@@ -25,10 +25,14 @@
 
 使い方:
     python3 modern/tools/audio/make_audio.py                      # V1/V2/V3 + SFX
+    python3 modern/tools/audio/make_audio.py --variants P1,P2,P3 --only bgm  # ポップ案
     python3 modern/tools/audio/make_audio.py --variants V1        # 1 案だけ
     python3 modern/tools/audio/make_audio.py --hiss 0 --drive 1.0 # 層を止める／歪みを戻す
     python3 modern/tools/audio/make_audio.py --stems /tmp/stems   # 層別 WAV も書き出す
     python3 modern/tools/audio/make_audio.py --wav-only           # 継ぎ目解析用
+
+案ごとにテンポを持つ（V1-V3 は 64BPM、P1 96 / P2 88 / P3 104）。
+30.000 秒を 4/4 の小節に割り切れる BPM だけを受け付ける（`tempo_grid` が弾く）。
 
 既定の出力先は `modern/cache/audio-proto/`（`.gitignore` 済み・コミットしない）。
 """
@@ -49,17 +53,13 @@ import wave
 SR = 44100
 TWO_PI = 2.0 * math.pi
 
-# 8 小節 = 30.000s（64BPM, 4/4: 1 小節 3.75s）
-BPM = 64.0
-BEAT = 60.0 / BPM
-BAR = 4.0 * BEAT
-BARS = 8
-DUR = BAR * BARS                 # 30.0
+DUR = 30.0                       # 全案で 30.000 秒ちょうど
 N = int(round(DUR * SR))         # 1323000
 TAIL = int(2.5 * SR)             # ループ折り返し用の余韻バッファ
 
 # (コード名, ボイシング, ベースのルート MIDI)
-PROGRESSION = [
+# チル進行: 64BPM × 8 小節 = 30.000s
+CHILL_PROGRESSION = [
     ("Fmaj7",  [53, 57, 60, 64], 41),
     ("Am7",    [57, 60, 64, 67], 45),
     ("Dm7",    [50, 53, 57, 60], 38),
@@ -70,11 +70,52 @@ PROGRESSION = [
     ("C7",     [60, 64, 67, 70], 48),
 ]
 
+# ポップ進行 I–V–vi–IV（C–G–Am–F）。7th は使わない（三和音のみ）。
+POP_CYCLE = [
+    ("C",  [60, 64, 67], 36),
+    ("G",  [59, 62, 67], 43),
+    ("Am", [57, 60, 64], 45),
+    ("F",  [57, 60, 65], 41),
+]
+POP_CADENCE = {"G": ("G", [59, 62, 67], 43), "F": ("F", [57, 60, 65], 41)}
+
+
+def tempo_grid(bpm: float) -> tuple[float, float, int]:
+    """30.000 秒を 4/4 の小節に割り切れるか確かめ、(拍, 小節, 小節数) を返す。
+
+    30 秒で小節数が整数になるのは BPM = 8 × 小節数 のときだけ（64→8, 96→12, 104→13）。
+    割り切れない BPM は継ぎ目が小節の途中に落ちるので、生成前に弾く。
+    """
+    beat = 60.0 / bpm
+    bar = 4.0 * beat
+    bars = int(round(DUR / bar))
+    if bars <= 0 or abs(bars * bar - DUR) > 1e-6:
+        raise ValueError(f"BPM {bpm} は 30.000 秒で小節に割り切れない（{DUR / bar:.3f} 小節）")
+    return beat, bar, bars
+
+
+def build_progression(spec: dict) -> list[tuple[str, list[int], int]]:
+    """案ごとのコード列。小節数と一致し、末尾はループ頭（I）へ戻る形にする。
+
+    4 小節進行（I–V–vi–IV）を繰り返し、端数は `tail`（V など）で埋める。
+    端数を先頭 3 和音で埋めると vi 終わり → I 頭の相対長短で自然につながる。
+    """
+    if spec.get("prog") == "chill":
+        return CHILL_PROGRESSION
+    _, _, bars = tempo_grid(spec["bpm"])
+    full, rem = divmod(bars, len(POP_CYCLE))
+    tail_names = spec.get("tail")
+    tail = [POP_CADENCE[n] for n in tail_names] if tail_names else POP_CYCLE[:rem]
+    chords = POP_CYCLE * full + tail
+    if len(chords) != bars:
+        raise ValueError(f"{spec.get('id')}: コード数 {len(chords)} != 小節数 {bars}")
+    return chords
+
 # 3 案の性格。数値はすべてここ 1 か所で決める（報告の表と同じ値）。
 VARIANTS = {
     "V1": dict(
         label="clean",
-        style="beat",
+        style="beat", bpm=64.0, prog="chill",
         ep_att=0.075, ep_tau=1.55, ep_amp=0.155,
         ep_partials=((1.0, 1.0, 1.0), (2.0, 0.20, 0.55), (3.0, 0.05, 0.30), (4.0, 0.055, 0.12)),
         pad_att=0.55, pad_amp=0.045,
@@ -86,7 +127,7 @@ VARIANTS = {
     ),
     "V2": dict(
         label="softlofi",
-        style="beat",
+        style="beat", bpm=64.0, prog="chill",
         ep_att=0.060, ep_tau=1.30, ep_amp=0.150,
         ep_partials=((1.0, 1.0, 1.0), (2.0, 0.28, 0.55), (3.0, 0.10, 0.30), (4.0, 0.06, 0.12)),
         pad_att=0.45, pad_amp=0.040,
@@ -98,7 +139,7 @@ VARIANTS = {
     ),
     "V3": dict(
         label="ambient",
-        style="ambient",
+        style="ambient", bpm=64.0, prog="chill",
         ep_att=0.020, ep_tau=2.60, ep_amp=0.060,
         ep_partials=((1.0, 1.0, 1.0), (2.0, 0.12, 0.60), (3.0, 0.03, 0.30), (4.0, 0.02, 0.15)),
         pad_att=1.20, pad_amp=0.058,
@@ -107,6 +148,54 @@ VARIANTS = {
         rt60=2.10, reverb_dry=1.0, reverb_wet=0.45,
         lowpass=8000.0, hiss_db=None, crackle=0.0, wow_pct=0.0, drive=0.0,
         peak_db=-3.0, target_rms=-21.0, breath_s=1.4,
+    ),
+    # --- ポップ案（2026-11-30 追加）。チル寄りだった V1-V3 を明るく前向きに振る。
+    # 歪みは使わない（drive=0 でリミッターのみ）。ノイズ系パーカッションも無し。
+    "P1": dict(
+        label="bright",
+        style="pop", prog="pop", bpm=96.0,
+        arp_amp=0.220, arp_pattern=(0, 1, 2, 3, 2, 1, 2, 1),
+        pluck_att=0.005, pluck_tau=0.28,
+        mel_inst="marimba", mel_amp=0.130, mel_att=0.004, mel_tau=0.30,
+        melody=((1, 4, 79), (3, 2, 81), (5, 6, 84), (7, 4, 76), (9, 2, 79), (11, 2, 74)),
+        pad_att=0.30, pad_amp=0.026,
+        bass_amp=0.145, bass_gate=0.85, bass_pattern=(0, None, 0, 12, 0, None, 0, 12),
+        kick=0.200, kick_steps=(0, 4, 8, 12), clap=0.100, hat=0.055,
+        hat_band=(5500.0, 9500.0),
+        rt60=1.00, reverb_dry=1.0, reverb_wet=0.20,
+        lowpass=13000.0, hiss_db=None, crackle=0.0, wow_pct=0.0, drive=0.0,
+        breath_s=0.70, peak_db=-3.0, target_rms=-18.0,
+    ),
+    "P2": dict(
+        label="chillpop",
+        style="pop", prog="pop", bpm=88.0,
+        arp_amp=0.200, arp_pattern=(0, 1, 2, 1, 0, 1, 2, 3),
+        pluck_att=0.007, pluck_tau=0.34,
+        mel_inst="bell", mel_amp=0.120, mel_att=0.008, mel_tau=0.55,
+        melody=((1, 5, 79), (3, 3, 84), (5, 7, 81), (7, 5, 76), (9, 3, 79)),
+        pad_att=0.40, pad_amp=0.032,
+        bass_amp=0.140, bass_gate=0.95, bass_pattern=(0, None, 0, 12, 0, None, 0, 12),
+        kick=0.170, kick_steps=(0, 8), clap=0.060, hat=0.035,
+        hat_band=(4500.0, 8000.0),
+        rt60=1.10, reverb_dry=1.0, reverb_wet=0.22,
+        lowpass=12000.0, hiss_db=None, crackle=0.0, wow_pct=0.0, drive=0.0,
+        breath_s=0.70, peak_db=-3.0, target_rms=-19.0,
+    ),
+    "P3": dict(
+        label="upbeat",
+        style="pop", prog="pop", bpm=104.0, tail=("G",),
+        arp_amp=0.210, arp_pattern=(0, 2, 1, 2, 3, 2, 1, 2),
+        pluck_att=0.004, pluck_tau=0.24,
+        mel_inst="marimba", mel_amp=0.120, mel_att=0.004, mel_tau=0.26,
+        melody=((0, 6, 76), (1, 4, 79), (2, 6, 84), (4, 2, 81), (5, 6, 79),
+                (6, 4, 76), (8, 6, 84), (9, 4, 81), (10, 6, 79), (11, 2, 76)),
+        pad_att=0.26, pad_amp=0.024,
+        bass_amp=0.150, bass_gate=0.80, bass_pattern=(0, 12, 0, 7, 0, 12, 0, 12),
+        kick=0.190, kick_steps=(0, 4, 8, 12), clap=0.090, hat=0.062,
+        hat_band=(6000.0, 10000.0),
+        rt60=0.95, reverb_dry=1.0, reverb_wet=0.18,
+        lowpass=14000.0, hiss_db=None, crackle=0.0, wow_pct=0.0, drive=0.0,
+        breath_s=0.70, peak_db=-3.0, target_rms=-18.0,
     ),
 }
 
@@ -319,6 +408,88 @@ def add_bell(buf, start, dur, freq, amp, att=0.010, tau=0.55, mod_depth=0.35):
         buf[i] += amp * env * math.sin(w * t + mod)
 
 
+def add_pluck(buf, start, dur, freq, amp, att=0.005, tau=0.28,
+              partials=((1.0, 1.0, 1.0), (2.0, 0.45, 0.70), (3.0, 0.26, 0.50),
+                        (4.0, 0.13, 0.35), (5.0, 0.06, 0.25))):
+    """プラック（8 分アルペジオ用）。アタック 5ms・減衰は短く、倍音を残して明るい。
+
+    アタックは raised-cosine で 5ms かけて開く（硬い「パチッ」を作らない）。
+    高次倍音ほど速く減衰させ、立ち上がりだけ明るく、余韻は濁らせない。
+    """
+    n = int(dur * SR)
+    end = min(len(buf), start + n)
+    if end <= start:
+        return
+    w = TWO_PI * freq
+    p_env = [1.0] * len(partials)
+    p_k = [math.exp(-1.0 / (SR * tau * ts)) for (_, _, ts) in partials]
+    for i in range(start, end):
+        t = (i - start) / SR
+        env = _attack(t, att) * math.exp(-t / tau)
+        rem = dur - t
+        if rem < 0.08:
+            env *= rem / 0.08
+        if t > att and env < 1e-6:
+            break
+        v = 0.0
+        for j, (mult, g, _) in enumerate(partials):
+            v += g * p_env[j] * math.sin(w * mult * t + 0.4)
+            p_env[j] *= p_k[j]
+        buf[i] += amp * env * v
+
+
+def add_marimba(buf, start, dur, freq, amp, att=0.004, tau=0.26):
+    """マリンバ。基音 + 4 倍音（マリンバの特徴） + 弱い 10 倍音。"""
+    n = int(dur * SR)
+    end = min(len(buf), start + n)
+    if end <= start:
+        return
+    w = TWO_PI * freq
+    for i in range(start, end):
+        t = (i - start) / SR
+        env = _attack(t, att) * math.exp(-t / tau)
+        rem = dur - t
+        if rem < 0.10:
+            env *= rem / 0.10
+        if t > att and env < 1e-6:
+            break
+        v = (math.sin(w * t)
+             + 0.30 * math.exp(-t / 0.050) * math.sin(4.0 * w * t)
+             + 0.07 * math.exp(-t / 0.020) * math.sin(10.0 * w * t))
+        buf[i] += amp * env * v
+
+
+def add_clap(buf, start, amp, rng, lo=1200.0, hi=3600.0):
+    """クラップ。帯域を絞った短いノイズバースト 3 連 + 減衰する本体。
+
+    生の白色雑音は鳴らさない。1 次 HP/LP を 2 段通した帯域ノイズに、
+    11ms 間隔の 3 連バーストと指数減衰の包絡を掛ける（2・4 拍用）。
+    """
+    if amp <= 0.0:
+        return
+    n = int(0.22 * SR)
+    end = min(len(buf), start + n)
+    a_hi = 1.0 - math.exp(-TWO_PI * hi / SR)
+    a_lo = math.exp(-TWO_PI * lo / SR)
+    lp1 = px1 = hp1 = 0.0
+    lp2 = px2 = hp2 = 0.0
+    for i in range(start, end):
+        t = (i - start) / SR
+        x = rng.uniform(-1.0, 1.0)
+        lp1 += a_hi * (x - lp1)
+        hp1 = a_lo * (hp1 + lp1 - px1)
+        px1 = lp1
+        lp2 += a_hi * (hp1 - lp2)
+        hp2 = a_lo * (hp2 + lp2 - px2)
+        px2 = lp2
+        env = 0.0
+        for b in (0.0, 0.011, 0.023):
+            if t >= b:
+                env = max(env, math.exp(-(t - b) / 0.009))
+        env = max(env, 0.55 * math.exp(-t / 0.070)) * _attack(t, 0.0015)
+        buf[i] += amp * env * hp2
+
+
 def add_air(buf, start, dur, amp, rng, f_from=600.0, f_to=2400.0):
     """空気感のスウッシュ（SFX 用）。"""
     n = int(dur * SR)
@@ -371,13 +542,15 @@ def add_crackle(buf, start, dur, rate, rng, amp=0.0012):
 # ---------------------------------------------------------------- arrangement
 
 def render_bgm(spec: dict, seed: int = 20261130, breath: bool = True) -> dict[str, list[float]]:
-    """層ごとのバッファを返す（和＝ミックス）。"""
+    """層ごとのバッファを返す（和＝ミックス）。テンポと小節数は案ごと（spec["bpm"]）。"""
+    beat, bar_len, bars = tempo_grid(spec["bpm"])
+    chords = build_progression(spec)
     L = {k: [0.0] * (N + TAIL) for k in ("keys", "pad", "bass", "drums", "noise")}
     rng = random.Random(seed)
     hard_end = (DUR - spec.get("breath_s", 0.55)) if breath else DUR  # 息継ぎ: 全楽器が止まる時刻
 
     def place(layer, t0, dur, fn, *a, **kw):
-        """dur=None は「時間長を引数に取らない楽器」（kick / brush / hat）。"""
+        """dur=None は「時間長を引数に取らない楽器」（kick / clap / hat）。"""
         if t0 >= hard_end:
             return
         if dur is None:
@@ -388,53 +561,104 @@ def render_bgm(spec: dict, seed: int = 20261130, breath: bool = True) -> dict[st
             return
         fn(L[layer], int(t0 * SR), d, *a, **kw)
 
-    for bar, (name, notes, bass_m) in enumerate(PROGRESSION):
-        t0 = bar * BAR
-        pad_f = [(midi_to_freq(m + 12), 0.33) for m in notes[1:]]
-        pad_f.append((midi_to_freq(notes[-1] + 12) * 1.003, 0.22))
+    if spec["style"] == "pop":
+        for bar, (name, notes, bass_m) in enumerate(chords):
+            t0 = bar * bar_len
+            # パッドは薄く敷くだけ（主役は 8 分のアルペジオ）
+            place("pad", t0, bar_len + 0.10, add_pad,
+                  [(midi_to_freq(m + 12), 0.30) for m in notes],
+                  spec["pad_amp"], att=spec["pad_att"])
 
-        if spec["style"] == "ambient":
-            # 2 小節単位でパッドを張り替える。鍵盤は 3 か所だけ。
-            if bar % 2 == 0:
-                place("pad", t0, BAR * 2 + 0.8, add_pad, pad_f, spec["pad_amp"], att=spec["pad_att"])
-                place("bass", t0, BAR * 1.1, add_bass, midi_to_freq(bass_m), spec["bass_amp"])
-            if bar in (0, 3, 6):
-                place("keys", t0 + 0.45 * BAR, 3.6, add_ep,
-                      midi_to_freq(notes[-1] + 12), spec["ep_amp"],
+            # 8 分のアルペジオ（プラック）。1・3 拍を強く。
+            tones = notes + [notes[0] + 12]
+            for s in range(8):
+                j = spec["arp_pattern"][s % len(spec["arp_pattern"])]
+                acc = 1.0 if s in (0, 4) else 0.70
+                place("keys", t0 + s * 0.5 * beat, 0.8 * beat, add_pluck,
+                      midi_to_freq(tones[j]), spec["arp_amp"] * acc,
+                      att=spec["pluck_att"], tau=spec["pluck_tau"])
+
+            # 8 分のベース（ルート + オクターブ。案によっては 5 度も）
+            for s, off in enumerate(spec["bass_pattern"]):
+                if off is None:
+                    continue
+                amp = spec["bass_amp"] * (1.0 if off == 0 else 0.60)
+                place("bass", t0 + s * 0.5 * beat, spec["bass_gate"] * beat, add_bass,
+                      midi_to_freq(bass_m + off), amp, att=0.012)
+
+            # ドラム: キック（案ごとの位置）・2/4 にクラップ・8 分ハット
+            if not breath or bar < bars - 1:
+                for s in spec["kick_steps"]:
+                    place("drums", t0 + s * 0.25 * beat, None, add_kick, spec["kick"])
+                for b in (1, 3):
+                    place("drums", t0 + b * beat, None, add_clap, spec["clap"], rng)
+                for h in range(8):
+                    acc = spec["hat"] if h % 2 == 1 else spec["hat"] * 0.55
+                    place("drums", t0 + h * 0.5 * beat, None, add_hat, acc, rng,
+                          lo=spec["hat_band"][0], hi=spec["hat_band"][1])
+
+        # 旋律（マリンバ / ベル）。疎らに置く。
+        mel_fn = add_bell if spec.get("mel_inst") == "bell" else add_marimba
+        for bar_idx, eighth, midi_note in spec.get("melody", ()):
+            if bar_idx >= bars:
+                continue
+            place("keys", bar_idx * bar_len + eighth * 0.5 * beat, 2.2 * beat, mel_fn,
+                  midi_to_freq(midi_note), spec["mel_amp"],
+                  att=spec["mel_att"], tau=spec["mel_tau"])
+    else:
+        for bar, (name, notes, bass_m) in enumerate(chords):
+            t0 = bar * bar_len
+            pad_f = [(midi_to_freq(m + 12), 0.33) for m in notes[1:]]
+            pad_f.append((midi_to_freq(notes[-1] + 12) * 1.003, 0.22))
+
+            if spec["style"] == "ambient":
+                # 2 小節単位でパッドを張り替える。鍵盤は 3 か所だけ。
+                if bar % 2 == 0:
+                    place("pad", t0, bar_len * 2 + 0.8, add_pad, pad_f,
+                          spec["pad_amp"], att=spec["pad_att"])
+                    place("bass", t0, bar_len * 1.1, add_bass, midi_to_freq(bass_m),
+                          spec["bass_amp"])
+                if bar in (0, 3, 6):
+                    place("keys", t0 + 0.45 * bar_len, 3.6, add_ep,
+                          midi_to_freq(notes[-1] + 12), spec["ep_amp"],
+                          att=spec["ep_att"], tau=spec["ep_tau"],
+                          partials=spec["ep_partials"])
+                continue
+
+            # --- beat style (V1 / V2)
+            for k, m in enumerate(notes):
+                place("keys", t0 + 0.020 * k, 2.6, add_ep, midi_to_freq(m), spec["ep_amp"],
                       att=spec["ep_att"], tau=spec["ep_tau"],
-                      partials=spec["ep_partials"])
-            continue
+                      partials=spec["ep_partials"], detune=0.0004 * k)
+            place("pad", t0, bar_len + 0.25, add_pad, pad_f, spec["pad_amp"],
+                  att=spec["pad_att"])
+            place("bass", t0, 1.55, add_bass, midi_to_freq(bass_m), spec["bass_amp"])
+            if bar % 4 == 3:
+                place("bass", t0 + 2 * beat, 0.95, add_bass,
+                      midi_to_freq(bass_m + 7), spec["bass_amp"] * 0.5)
+            else:
+                place("bass", t0 + 2 * beat, 1.10, add_bass,
+                      midi_to_freq(bass_m), spec["bass_amp"] * 0.6)
 
-        # --- beat style (V1 / V2)
-        for k, m in enumerate(notes):
-            place("keys", t0 + 0.020 * k, 2.6, add_ep, midi_to_freq(m), spec["ep_amp"],
-                  att=spec["ep_att"], tau=spec["ep_tau"],
-                  partials=spec["ep_partials"], detune=0.0004 * k)
-        place("pad", t0, BAR + 0.25, add_pad, pad_f, spec["pad_amp"], att=spec["pad_att"])
-        place("bass", t0, 1.55, add_bass, midi_to_freq(bass_m), spec["bass_amp"])
-        if bar % 4 == 3:
-            place("bass", t0 + 2 * BEAT, 0.95, add_bass,
-                  midi_to_freq(bass_m + 7), spec["bass_amp"] * 0.5)
-        else:
-            place("bass", t0 + 2 * BEAT, 1.10, add_bass, midi_to_freq(bass_m), spec["bass_amp"] * 0.6)
+            # ドラムは控えめに。3 拍目までのキメで、4 拍目は抜く。
+            if spec["kick"] > 0 and (not breath or bar < bars - 1):
+                place("drums", t0, None, add_kick, spec["kick"])
+                place("drums", t0 + 2.5 * beat, None, add_kick, spec["kick"] * 0.6)
+                place("drums", t0 + 1 * beat, None, add_brush, spec["brush"], rng)
+                place("drums", t0 + 3 * beat, None, add_brush, spec["brush"] * 1.1, rng)
+                for h in range(8):
+                    acc = spec["hat"] if h % 2 == 0 else spec["hat"] * 0.5
+                    place("drums", t0 + h * 0.5 * beat, None, add_hat, acc, rng,
+                          lo=spec["hat_band"][0], hi=spec["hat_band"][1])
 
-        # ドラムは控えめに。3 拍目までのキメで、4 拍目は抜く。
-        if spec["kick"] > 0 and (not breath or bar < BARS - 1):
-            place("drums", t0, None, add_kick, spec["kick"])
-            place("drums", t0 + 2.5 * BEAT, None, add_kick, spec["kick"] * 0.6)
-            place("drums", t0 + 1 * BEAT, None, add_brush, spec["brush"], rng)
-            place("drums", t0 + 3 * BEAT, None, add_brush, spec["brush"] * 1.1, rng)
-            for h in range(8):
-                acc = spec["hat"] if h % 2 == 0 else spec["hat"] * 0.5
-                place("drums", t0 + h * 0.5 * BEAT, None, add_hat, acc, rng,
-                      lo=spec["hat_band"][0], hi=spec["hat_band"][1])
-
-    # 2 音だけのモチーフ（鳴らしすぎない）
-    if spec["style"] == "beat":
-        place("keys", 1 * BAR + 3.5 * BEAT, 2.2, add_ep, midi_to_freq(76), spec["ep_amp"] * 0.35,
-              att=spec["ep_att"], tau=1.8, partials=spec["ep_partials"])
-        place("keys", 5 * BAR + 2.5 * BEAT, 2.4, add_ep, midi_to_freq(72), spec["ep_amp"] * 0.32,
-              att=spec["ep_att"], tau=1.9, partials=spec["ep_partials"])
+        # 2 音だけのモチーフ（鳴らしすぎない）
+        if spec["style"] == "beat":
+            place("keys", 1 * bar_len + 3.5 * beat, 2.2, add_ep, midi_to_freq(76),
+                  spec["ep_amp"] * 0.35, att=spec["ep_att"], tau=1.8,
+                  partials=spec["ep_partials"])
+            place("keys", 5 * bar_len + 2.5 * beat, 2.4, add_ep, midi_to_freq(72),
+                  spec["ep_amp"] * 0.32, att=spec["ep_att"], tau=1.9,
+                  partials=spec["ep_partials"])
 
     # --- ノイズ層（独立。既定は無音）
     if spec["hiss_db"] is not None:
