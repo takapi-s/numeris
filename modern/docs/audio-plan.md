@@ -1167,6 +1167,39 @@ public/sfx/ability/<abilityName>.mp3   ← Phase 2（22 種）
 
 ---
 
+## 13. Phase 1 の効果音（実測値・2026-11-30）
+
+`modern/tools/audio/make_sfx.py` で生成した 7 本。ノイズ層・tanh を使わない加算合成、
+立ち上がり 5ms・終わり 20ms のフェード、44.1kHz モノラル MP3 96kbps。
+乱数を使わないため再生成すると md5 が一致する（実測で確認）。
+
+| id | 長さ (s) | ピーク (dBFS) | サイズ (bytes) | 用途 |
+|---|---|---|---|---|
+| `se.deal` | 0.150 | -10.0 | 2,527 | 配布。耳に残らない 2 連の短いブリップ |
+| `se.draw` | 0.200 | -6.5 | 3,154 | 引く。520→1180Hz の上昇スイープ |
+| `se.play` | 0.250 | -6.5 | 3,781 | 出す。150/300/920Hz の低い「トン」＋芯 |
+| `se.ability` | 0.600 | -6.5 | 7,856 | 能力発動。C 長三和音＋きらめき |
+| `se.win` | 1.900 | -6.5 | 23,530 | 勝利。C5-E5-G5-C6 の上昇アルペジオ＋余韻 |
+| `se.lose` | 1.500 | -6.5 | 18,828 | 敗北。A4-F4-D4 の下降（短三和音） |
+| `se.error` | 0.300 | -10.2 | 4,408 | 不可操作。三角波の低いブザー 2 発 |
+
+配置: `apps/client/public/sfx/se.<id>.mp3` / BGM は `apps/client/public/bgm/p3-upbeat-30s.mp3`
+（30.000 秒 / 352KB / ピーク -2.8dB）。生成物はコミット対象。合計 **約 415KB**（BGM 352KB + SE 63KB）。
+
+再生成:
+
+```bash
+python3 modern/tools/audio/make_sfx.py                  # → apps/client/public/sfx/
+python3 modern/tools/audio/make_audio.py --variants P3 --only bgm   # → cache/audio-proto/bgm_P3upbeat_30s.mp3
+cp modern/cache/audio-proto/bgm_P3upbeat_30s.mp3 modern/apps/client/public/bgm/p3-upbeat-30s.mp3
+```
+
+`make_audio.py` の既定出力は `cache/audio-proto/` のまま（試作の置き場として維持）。
+`public/` へ直接出すのは `make_sfx.py`（`--out` で変更可）。BGM は試作から
+コピーする 2 段構えにした（採用済みファイルを同一手順で再現できることを優先）。
+
+---
+
 ## 付録: 出典
 
 - Chrome の自動再生ポリシー（Web Audio は Chrome 71 から）: <https://developer.chrome.com/blog/web-audio-autoplay>
