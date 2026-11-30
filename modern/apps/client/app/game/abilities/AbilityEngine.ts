@@ -1,3 +1,4 @@
+import { drawOneCard } from "../domain/drawPile";
 import type { GameCard, GameState } from "../domain/GameState";
 import type {
   AbilityContext,
@@ -57,7 +58,8 @@ function drawCards(state: GameState, playerId: string, n: number) {
   if (n <= 0) return;
   const hand = handOf(state, playerId);
   for (let i = 0; i < n; i++) {
-    const card = state.deck.shift();
+    // 通常ドローと同じ規則（山札切れ→捨て札を再利用）。引けなければそこで止まる。
+    const card = drawOneCard(state);
     if (!card) break;
     hand.push(card);
   }

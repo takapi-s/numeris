@@ -1,6 +1,7 @@
 import { applyOnPlay, applyTraitsOnTurnStart, canPlayWithTraits } from "../abilities/AbilityEngine";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import type { DrawReason, GameCard, GameState, GameStatus } from "./GameState";
+import { drawOneCard, reshuffleDiscardIntoDeck } from "./drawPile";
 
 let warnedMissingHands = false;
 
@@ -97,8 +98,7 @@ export class Game {
     let drawn = 0;
     for (let i = 0; i < n; i++) {
       // legacy と同じく、山札が尽きたら捨て札を丸ごと再シャッフルして山札に戻す。
-      if (this.state.deck.length === 0 && !this.reshuffleDiscardIntoDeck()) break;
-      const c = this.state.deck.shift();
+      const c = drawOneCard(this.state);
       if (!c) break;
       actorHand.push(c);
       drawn += 1;
@@ -150,6 +150,8 @@ export class Game {
     const ability = card.abilityName ? (this.abilitiesByName.get(card.abilityName) ?? null) : null;
 
     hand.splice(idx, 1);
+    // 「最後の 1 枚を出した」か。効果で手札が 0 枚になっても上がりではない。
+    const playedLastCard = hand.length === 0;
     this.state.discardPile.unshift(card);
 
     const control = ability
@@ -169,7 +171,7 @@ export class Game {
 
     this.markProgress();
     // 勝者になれるのは「このプレイで 0 枚になった本人」だけ（他人の空手札は見ない）。
-    this.resolveHands(actorPlayerId);
+    this.resolveHands(actorPlayerId, playedLastCard);
     if (this.state.status !== "playing") return;
 
     // 「もう一度」は手番を進めないが、新しい手番として任意ドローは引き直せる。
@@ -220,10 +222,7 @@ export class Game {
 
   /** legacy/src/hooks/useGameLogic.ts:456-472 と同じく、捨て札を丸ごと山札へ戻す。 */
   private reshuffleDiscardIntoDeck(): boolean {
-    if (this.state.discardPile.length === 0) return false;
-    this.state.deck = shuffle(this.state.discardPile);
-    this.state.discardPile = [];
-    return true;
+    return reshuffleDiscardIntoDeck(this.state);
   }
 
   /**
@@ -234,11 +233,13 @@ export class Game {
    *   欠損を「0 枚」と解釈すると、途中参加や古い状態で誤って勝者になる。
    * - `actorPlayerId` を渡したときは「そのプレイで 0 枚になった人」だけを勝者にする。
    */
-  private resolveHands(actorPlayerId?: string): void {
+  private resolveHands(actorPlayerId?: string, playedLastCard = true): void {
     const hands = this.state.hands ?? {};
     if (actorPlayerId !== undefined) {
       const actorHand = hands[actorPlayerId];
       if (!Array.isArray(actorHand) || actorHand.length > 0) return;
+      // 効果（捨てる・配り直すなど）で 0 枚になっただけなら上がりではない。
+      if (!playedLastCard) return;
     }
 
     // 手札が「配列として存在する」人だけを走査する（キー欠損は 0 枚ではない）。

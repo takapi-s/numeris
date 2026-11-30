@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import { Game, makeInitialState } from "./Game";
 import type { GameCard } from "./GameState";
+import { drawOneCard } from "./drawPile";
 
 const firstCard = (state: ReturnType<typeof makeInitialState>, playerId = "p1"): GameCard => {
   const value = state.hands[playerId]?.[0];
@@ -477,5 +478,136 @@ describe("勝利判定の防御（hands のキー欠損・途中参加）", () =
 
     expect(rebuilt.status).toBe("finished");
     expect(rebuilt.winnerPlayerId).toBe("p1");
+  });
+});
+
+describe("リフレッシュ（効果ドロー）で誤って勝たない", () => {
+  const refreshAbilities: AbilityDefinition[] = [
+    {
+      name: "refresh",
+      title: "Refresh",
+      onPlayEffects: [{ type: "discardThenDraw", discardN: 1, drawN: 1 }],
+    },
+    {
+      name: "dump",
+      title: "Dump",
+      onPlayEffects: [{ type: "discardThenDraw", discardN: 9, drawN: 0 }],
+    },
+  ];
+
+  const refreshCard = (): GameCard => ({ id: "refresh-1", color: "red", number: 1, abilityName: "refresh" });
+
+  function stateWith(deck: GameCard[], hand: GameCard[], discard: GameCard[]) {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("seed-1"), card("seed-2"), card("seed-3"), card("seed-4")],
+    });
+    state.hands.p1 = hand;
+    state.hands.p2 = [card("p2-a", "blue", 5)];
+    state.deck = deck;
+    state.discardPile = discard;
+    return state;
+  }
+
+  it("山札0＋捨て札ありでも、効果ドローは捨て札を再利用して引く", () => {
+    const played = refreshCard();
+    const state = stateWith([], [played, card("keep", "red", 3)], [card("d-1", "red", 2)]);
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    const after = game.getState();
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+    // 出した1枚 + 捨て札1枚が山札に戻り、1枚引ける
+    expect(after.hands.p1?.length).toBe(1);
+  });
+
+  it("山札2＋手札5でも勝者にならない", () => {
+    const played = refreshCard();
+    const hand = [played, card("c1", "red", 2), card("c2", "red", 3), card("c3", "red", 4), card("c4", "red", 5)];
+    const state = stateWith([card("k1", "red", 6), card("k2", "red", 7)], hand, [card("d-1", "red", 8)]);
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+    expect(game.getState().hands.p1?.length).toBe(4);
+  });
+
+  it("山札も捨て札も尽きたら引けない（null）が勝者にはしない", () => {
+    const state = stateWith([], [], []);
+    expect(drawOneCard(state)).toBeNull();
+
+    const played = refreshCard();
+    const dry = stateWith([], [played], []);
+    const game = Game.from(dry, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+  });
+
+  it("最後の1枚を出したときは勝ち", () => {
+    const played = { id: "plain-1", color: "red" as const, number: 1 };
+    const state = stateWith([card("k1", "red", 6)], [played], [card("d-1", "red", 2)]);
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    expect(game.getState().status).toBe("finished");
+    expect(game.getState().winnerPlayerId).toBe("p1");
+  });
+
+  it("discardThenDraw で手札0枚になっても上がりにしない", () => {
+    const played = { id: "dump-1", color: "red" as const, number: 1, abilityName: "dump" };
+    // 出す前は 2 枚（＝最後の 1 枚ではない）。効果で残り 1 枚を捨てて 0 枚になる。
+    const state = stateWith([], [played, card("left-1", "red", 3)], []);
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    const after = game.getState();
+    expect(after.hands.p1).toEqual([]);
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("効果で0枚になった後、次のドローで手札に戻り playing を維持する", () => {
+    const played = { id: "dump-2", color: "red" as const, number: 1, abilityName: "dump" };
+    const state = stateWith(
+      [card("k1", "red", 4), card("k2", "red", 5)],
+      [played, card("left-2", "red", 6)],
+      [],
+    );
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+    expect(game.getState().hands.p1).toEqual([]);
+    expect(game.getState().status).toBe("playing");
+
+    // 次の手番（p2）がパスして戻り、p1 が引ける
+    game.pass("p2");
+    game.draw("p1");
+
+    expect(game.getState().status).toBe("playing");
+    expect((game.getState().hands.p1 ?? []).length).toBeGreaterThan(0);
+  });
+
+  it("既存の勝敗・引き分けの扱いは変わらない（actor が最後の1枚を出したときのみ）", () => {
+    const played = { id: "plain-2", color: "red" as const, number: 1 };
+    const state = stateWith([card("k1", "red", 6)], [played, card("k2", "red", 7)], [card("d-1", "red", 2)]);
+    const game = Game.from(state, refreshAbilities);
+
+    game.playCard("p1", played.id);
+
+    expect(game.getState().status).toBe("playing");
+    expect(game.getState().winnerPlayerId).toBeNull();
+    expect(game.getState().hands.p1?.length).toBe(1);
   });
 });
