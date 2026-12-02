@@ -12,6 +12,12 @@ export const GAME_EVENT_TYPE_VALUES = [
   "card_drawn",
   "turn_passed",
   "game_finished",
+  "ability_triggered",
+  "target_selected",
+  "card_given",
+  "card_discarded",
+  "win_checked",
+  "win_declined",
 ] as const;
 export type GameEventType = (typeof GAME_EVENT_TYPE_VALUES)[number];
 export const gameEventTypeEnum = pgEnum("game_event_type", GAME_EVENT_TYPE_VALUES);

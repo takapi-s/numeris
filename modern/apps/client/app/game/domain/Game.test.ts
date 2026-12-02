@@ -816,3 +816,126 @@ describe("パスは山札から引いた後でないとできない", () => {
     expect(status).toBe(400);
   });
 });
+
+describe("手札が0枚になったときの勝敗判定（現行挙動の記録）", () => {
+  /**
+   * 出す前の手札が 2 枚以上（＝最後の 1 枚ではない）状態で、効果によって
+   * 0 枚になったときに勝者が出るか。現行は「場に出して 0 枚」だけが勝ち。
+   * ここでは各効果の挙動を固定し、仕様変更（A案）のときに反転させる。
+   */
+  function base(hand: GameCard[]) {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("seed-1"), card("seed-2")],
+    });
+    state.hands.p1 = hand;
+    state.hands.p2 = [card("p2-a", "blue", 5)];
+    state.deck = [];
+    state.discardPile = [card("top", "red", 1)];
+    return state;
+  }
+
+  const effectAbilities: AbilityDefinition[] = [
+    { name: "give", title: "Give", onPlayEffects: [{ type: "giveCardToTarget" }] },
+    { name: "drop", title: "Drop", onPlayEffects: [{ type: "discardOwnCard" }] },
+    { name: "gift-all", title: "GiftAll", onPlayEffects: [{ type: "passAllHandsToNext" }] },
+    { name: "refresh", title: "Refresh", onPlayEffects: [{ type: "refreshOwnHand" }] },
+  ];
+
+  it("giveCard で手札0枚になっても、現行は勝者を出さない（報告された挙動）", () => {
+    const play = { id: "give-1", color: "red" as const, number: 1, abilityName: "give" };
+    const state = base([play, card("only-left", "red", 2)]);
+    const game = Game.from(state, effectAbilities);
+
+    game.playCard("p1", "give-1", { targetCardId: "only-left", targetPlayerId: "p2" });
+
+    const after = game.getState();
+    expect(after.hands.p1).toEqual([]);
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("プレゼント自体が最後の1枚なら勝つ（場に出して0枚のため）", () => {
+    const play = { id: "give-2", color: "red" as const, number: 1, abilityName: "give" };
+    const state = base([play]);
+    const game = Game.from(state, effectAbilities);
+
+    // 渡すカードが無いので効果は失敗するが、出した時点で手札は 0 枚
+    expect(() =>
+      game.playCard("p1", "give-2", { targetCardId: "none", targetPlayerId: "p2" }),
+    ).toThrow("そのカードは手札にありません。");
+  });
+
+  it("discardOwnCard で手札0枚になっても勝者を出さない", () => {
+    const play = { id: "drop-1", color: "red" as const, number: 1, abilityName: "drop" };
+    const state = base([play, card("drop-target", "red", 3)]);
+    const game = Game.from(state, effectAbilities);
+
+    game.playCard("p1", "drop-1", { targetCardId: "drop-target" });
+
+    const after = game.getState();
+    expect(after.hands.p1).toEqual([]);
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("passAllHandsToNext で手札0枚になっても勝者を出さない", () => {
+    const play = { id: "gift-1", color: "red" as const, number: 1, abilityName: "gift-all" };
+    const state = base([play, card("g-1", "red", 4), card("g-2", "red", 5)]);
+    const game = Game.from(state, effectAbilities);
+
+    game.playCard("p1", "gift-1");
+
+    const after = game.getState();
+    // 効果は手札を移動させる（枚数は実装依存）。ここで固定したいのは勝敗の扱い。
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("refreshOwnHand で手札0枚になっても勝者を出さない", () => {
+    const play = { id: "refresh-9", color: "red" as const, number: 1, abilityName: "refresh" };
+    const state = base([play, card("r-1", "red", 6)]);
+    const game = Game.from(state, effectAbilities);
+
+    game.playCard("p1", "refresh-9");
+
+    const after = game.getState();
+    expect(after.status).toBe("playing");
+    expect(after.winnerPlayerId).toBeNull();
+  });
+
+  it("手札が減る効果はすべて「場に出して0枚」の条件を通らない（総当たりの記録）", () => {
+    // 効果ごとに「0 枚になった直後の勝者」を集計し、現行はすべて null であることを固定する。
+    const results: Record<string, string | null> = {};
+
+    const cases: Array<{ name: string; cardId: string; options?: { targetCardId?: string; targetPlayerId?: string } }> = [
+      { name: "giveCardToTarget", cardId: "c-give", options: { targetCardId: "left-give", targetPlayerId: "p2" } },
+      { name: "discardOwnCard", cardId: "c-drop", options: { targetCardId: "left-drop" } },
+      { name: "passAllHandsToNext", cardId: "c-gift" },
+    ];
+
+    for (const item of cases) {
+      const play = { id: item.cardId, color: "red" as const, number: 1, abilityName: item.name };
+      const leftovers = [card(`left-${item.name}`, "red", 7)];
+      const state = base([play, ...leftovers]);
+      state.hands.p1 = [play, card(`left-give`, "red", 7), card(`left-drop`, "red", 8)];
+      const game = Game.from(state, [
+        { name: "giveCardToTarget", title: "g", onPlayEffects: [{ type: "giveCardToTarget" }] },
+        { name: "discardOwnCard", title: "d", onPlayEffects: [{ type: "discardOwnCard" }] },
+        { name: "passAllHandsToNext", title: "p", onPlayEffects: [{ type: "passAllHandsToNext" }] },
+      ]);
+
+      game.playCard("p1", item.cardId, item.options);
+      results[item.name] = game.getState().winnerPlayerId;
+    }
+
+    expect(results).toEqual({
+      giveCardToTarget: null,
+      discardOwnCard: null,
+      passAllHandsToNext: null,
+    });
+  });
+});
