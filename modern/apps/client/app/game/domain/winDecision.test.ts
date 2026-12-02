@@ -24,12 +24,12 @@ describe("decideWin（ログ用の判定理由）", () => {
     expect(decision.winnerPlayerId).toBe("p1");
   });
 
-  it("効果で 0 枚になっただけなら hand_empty_without_play", () => {
+  it("効果で 0 枚になっても勝ち（理由は hand_empty_by_effect）", () => {
     const s = state({ p1: [], p2: [card("p2-a", "blue", 5)] });
     const decision = decideWin({ state: s, actorPlayerId: "p1", playedLastCard: false });
-    expect(decision.reason).toBe("hand_empty_without_play");
-    expect(decision.status).toBe("playing");
-    expect(decision.winnerPlayerId).toBeNull();
+    expect(decision.reason).toBe("hand_empty_by_effect");
+    expect(decision.status).toBe("finished");
+    expect(decision.winnerPlayerId).toBe("p1");
   });
 
   it("hands にキーが無い人は emptyHandedPlayers に入らない", () => {

@@ -11,7 +11,7 @@ import type { GameCard, GameState } from "./GameState";
 export type WinDecisionReason =
   | "not_started"
   | "still_playing"
-  | "hand_empty_without_play"
+  | "hand_empty_by_effect"
   | "played_last_card"
   | "simultaneous"
   | "deadlock"
@@ -68,16 +68,14 @@ export function decideWin(input: {
   if (emptyHandedPlayers.length === 0) {
     return { status: "playing", winnerPlayerId: null, reason: "still_playing", detail };
   }
-  if (!playedLastCard) {
-    return { status: "playing", winnerPlayerId: null, reason: "hand_empty_without_play", detail };
+  if (emptyHandedPlayers.length >= 2) {
+    return { status: "draw", winnerPlayerId: null, reason: "simultaneous", detail };
   }
-  if (emptyHandedPlayers.length === 1) {
-    return {
-      status: "finished",
-      winnerPlayerId: emptyHandedPlayers[0] ?? null,
-      reason: "played_last_card",
-      detail,
-    };
-  }
-  return { status: "draw", winnerPlayerId: null, reason: "simultaneous", detail };
+  // 0 枚になったら勝ち。出して勝ったのか、渡して/捨てて勝ったのかを理由で区別する。
+  return {
+    status: "finished",
+    winnerPlayerId: emptyHandedPlayers[0] ?? null,
+    reason: playedLastCard ? "played_last_card" : "hand_empty_by_effect",
+    detail,
+  };
 }

@@ -502,3 +502,98 @@ describe("効果定義の検証", () => {
     expect(findUnimplementedEffects([unknown])).toEqual(["bogusTraitEffect"]);
   });
 });
+
+describe("copy が対象指定効果も複製する（2026-12-01 決定）", () => {
+  const sets: AbilityDefinition[] = [
+    { name: "copy", title: "コピー", onPlayEffects: [{ type: "copyPreviousOnPlay" }] },
+    { name: "curse", title: "呪い", onPlayEffects: [{ type: "transformOwnCardAbility", to: "reaper" }] },
+    { name: "give", title: "プレゼント", onPlayEffects: [{ type: "giveCardToTarget" }] },
+    { name: "reaper", title: "死神", canPlayRule: { type: "never" } },
+  ];
+
+  function base(hand: GameCard[]) {
+    const state = makeInitialState({
+      players: [
+        { playerId: "p1", displayName: "One" },
+        { playerId: "p2", displayName: "Two" },
+      ],
+      deck: [card("seed-1"), card("seed-2"), card("seed-3")],
+    });
+    state.hands.p1 = hand;
+    state.hands.p2 = [card("p2-a", "blue", 5)];
+    // 場: [0] は直前に出たカード、[1] が copy のコピー元
+    // 出すと先頭に入るので、コピー元（場の 2 番目になるカード）を先頭に置く
+    state.discardPile = [{ id: "source-curse", color: "red", number: 2, abilityName: "curse" }];
+    return state;
+  }
+
+  it("copy で呪い（対象指定）が発動し、選んだカードが変わる", () => {
+    const copyCard: GameCard = { id: "copy-1", color: "red", number: 2, abilityName: "copy" };
+    const victim = card("victim", "red", 3);
+    const state = base([copyCard, victim]);
+    const game = Game.from(state, sets);
+
+    game.playCard("p1", "copy-1", { targetCardId: "victim" });
+
+    const after = game.getState();
+    expect(after.hands.p1?.find((c) => c.id === "victim")?.abilityName).toBe("reaper");
+    const events = after.lastAbilityEvents ?? [];
+    expect(events[0]?.via).toBe("copy");
+    expect(events[0]?.sourceAbility).toBe("curse");
+    expect(events[0]?.skippedReason).toBeNull();
+  });
+
+  it("対象を渡さないと、その効果だけスキップして理由を残す（play は成立）", () => {
+    const copyCard: GameCard = { id: "copy-2", color: "red", number: 2, abilityName: "copy" };
+    const state = base([copyCard, card("keep", "red", 4)]);
+    const game = Game.from(state, sets);
+
+    expect(() => game.playCard("p1", "copy-2")).not.toThrow();
+
+    const after = game.getState();
+    expect(after.hands.p1?.find((c) => c.id === "keep")?.abilityName).toBeUndefined();
+    const events = after.lastAbilityEvents ?? [];
+    expect(events[0]?.skippedReason).toBe("変えるカードを選んでください。");
+    // 場には出ている（play 全体は巻き戻らない）
+    expect(after.discardPile[0]?.id).toBe("copy-2");
+  });
+
+  it("コピー元が giveCard なら相手とカードの指定で発動する", () => {
+    const copyCard: GameCard = { id: "copy-3", color: "red", number: 2, abilityName: "copy" };
+    const gift = card("gift-me", "red", 5);
+    const state = base([copyCard, gift]);
+    state.discardPile = [{ id: "source-give", color: "red", number: 2, abilityName: "give" }];
+    const game = Game.from(state, sets);
+
+    game.playCard("p1", "copy-3", { targetCardId: "gift-me", targetPlayerId: "p2" });
+
+    const after = game.getState();
+    expect(after.hands.p1?.some((c) => c.id === "gift-me")).toBe(false);
+    expect(after.hands.p2?.some((c) => c.id === "gift-me")).toBe(true);
+    expect((after.lastAbilityEvents ?? [])[0]?.skippedReason).toBeNull();
+  });
+
+  it("他人の手札は対象にできない（actor はコピーした本人のまま）", () => {
+    const copyCard: GameCard = { id: "copy-4", color: "red", number: 2, abilityName: "copy" };
+    const state = base([copyCard, card("mine", "red", 6)]);
+    const game = Game.from(state, sets);
+
+    game.playCard("p1", "copy-4", { targetCardId: "p2-a", targetPlayerId: "p2" });
+
+    const after = game.getState();
+    expect(after.hands.p2?.[0]?.abilityName).toBeUndefined();
+    expect((after.lastAbilityEvents ?? [])[0]?.skippedReason).toBe("そのカードは手札にありません。");
+  });
+
+  it("copy を copy しない（入れ子は 1 段まで）", () => {
+    const copyCard: GameCard = { id: "copy-5", color: "red", number: 2, abilityName: "copy" };
+    const state = base([copyCard, card("keep2", "red", 7)]);
+    state.discardPile = [{ id: "source-copy", color: "red", number: 2, abilityName: "copy" }];
+    const game = Game.from(state, sets);
+
+    game.playCard("p1", "copy-5");
+
+    const events = game.getState().lastAbilityEvents ?? [];
+    expect(events[0]?.skippedReason).toBe("nested_copy");
+  });
+});

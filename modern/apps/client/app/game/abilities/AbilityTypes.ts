@@ -49,12 +49,39 @@ export type AbilityContext = {
   copyDepth?: number;
 };
 
+/** アビリティ解決の記録（ログ・UI 用）。 */
+export type AbilityLogEvent = {
+  /** `copy` 経由なら "copy"。 */
+  via: "direct" | "copy";
+  /** コピー元のカード id（直接発動なら null）。 */
+  sourceCardId: string | null;
+  /** コピー元のアビリティ名。 */
+  sourceAbility: string | null;
+  /** 実際に適用した効果の種類。 */
+  effectType: string;
+  actorPlayerId: string;
+  targetCardId: string | null;
+  targetPlayerId: string | null;
+  /** 発動しなかった理由（発動したなら null）。 */
+  skippedReason: string | null;
+};
+
 /** カードを出した結果、ターン進行に影響する制御値。 */
 export type PlayControl = {
   /** 次のプレイヤーを 1 人飛ばす。 */
   skipNext: boolean;
   /** 手番を進めない（もう一度自分の番）。 */
   extraTurn: boolean;
+  /** アビリティ解決の記録（copy の skipppedReason 等）。 */
+  abilityEvents: AbilityLogEvent[];
 };
 
-export const NO_PLAY_CONTROL: PlayControl = { skipNext: false, extraTurn: false };
+export function createPlayControl(): PlayControl {
+  return { skipNext: false, extraTurn: false, abilityEvents: [] };
+}
+
+/** 共有インスタンス（配列を持たないので spread して使わないこと）。 */
+export const NO_PLAY_CONTROL: Omit<PlayControl, "abilityEvents"> = {
+  skipNext: false,
+  extraTurn: false,
+};

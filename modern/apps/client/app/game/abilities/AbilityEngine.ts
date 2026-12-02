@@ -7,7 +7,7 @@ import type {
   PlayControl,
   TraitEffect,
 } from "./AbilityTypes";
-import { NO_PLAY_CONTROL } from "./AbilityTypes";
+import { createPlayControl } from "./AbilityTypes";
 
 export type { AbilityContext };
 
@@ -33,12 +33,15 @@ const IMPLEMENTED_EFFECT_TYPES = new Set<string>([
   "transformOwnCardAbility",
 ]);
 
-/** 対象の指定が必要な効果。copy では対象を引き継げないので複製しない。 */
-const INTERACTIVE_EFFECT_TYPES = new Set<string>([
+/** 対象の指定が必要な効果（UI が対象選択を出す対象）。copy でも複製する。 */
+export const INTERACTIVE_EFFECT_TYPES = new Set<string>([
   "discardOwnCard",
   "giveCardToTarget",
   "transformOwnCardAbility",
 ]);
+
+/** copy では複製しない効果（入れ子 copy と、対象を引き継げない特殊効果）。 */
+const INNER_BLOCKED_TYPES = new Set<string>([""]);
 
 function handOf(state: GameState, playerId: string): GameCard[] {
   const existing = state.hands[playerId];
@@ -258,7 +261,7 @@ export function applyOnPlay(
   ability: AbilityDefinition | null,
   ctx: AbilityContext,
 ): PlayControl {
-  const control: PlayControl = { ...NO_PLAY_CONTROL };
+  const control: PlayControl = createPlayControl();
   const effects = ability?.onPlayEffects ?? [];
   for (const effect of effects) applyOnPlayEffect(state, effect, ctx, control);
   return control;
@@ -280,20 +283,59 @@ function applyOnPlayEffect(
       return;
     }
     case "copyPreviousOnPlay": {
-      const depth = ctx.copyDepth ?? 0;
-      if (depth >= MAX_COPY_DEPTH) return;
       const previous = state.discardPile[1] ?? null;
       const previousAbilityName = previous?.abilityName ?? null;
-      const copied = previousAbilityName
-        ? (ctx.abilitiesByName?.get(previousAbilityName) ?? null)
-        : null;
-      const copiedEffects = copied?.onPlayEffects ?? [];
+      const sourceCardId = previous?.id ?? null;
+      const depth = ctx.copyDepth ?? 0;
+
+      const record = (effectType: string, skippedReason: string | null) => {
+        control.abilityEvents.push({
+          via: "copy",
+          sourceCardId,
+          sourceAbility: previousAbilityName,
+          effectType,
+          actorPlayerId: ctx.actorPlayerId,
+          targetCardId: ctx.targetCardId ?? null,
+          targetPlayerId: ctx.targetPlayerId ?? null,
+          skippedReason,
+        });
+      };
+
+      if (depth >= MAX_COPY_DEPTH) {
+        record("copyPreviousOnPlay", "copy_depth_exceeded");
+        return;
+      }
+      if (!previousAbilityName) {
+        record("copyPreviousOnPlay", "no_previous_card");
+        return;
+      }
+      const copied = ctx.abilitiesByName?.get(previousAbilityName) ?? null;
+      if (!copied) {
+        record("copyPreviousOnPlay", "source_ability_not_found");
+        return;
+      }
+
+      // 対象は「コピーした本人」が選び直したものを使う（actor は付け替えない。
+      // innerCtx.actorPlayerId はコピーした本人のままなので、他人の手札は触れない）。
       const innerCtx: AbilityContext = { ...ctx, copyDepth: depth + 1 };
-      for (const inner of copiedEffects) {
-        if (inner.type === "copyPreviousOnPlay") continue;
-        // 対象指定が必要な効果は、コピー元の対象を引き継げないため複製しない。
-        if (INTERACTIVE_EFFECT_TYPES.has(inner.type)) continue;
-        applyOnPlayEffect(state, inner, innerCtx, control);
+      for (const inner of copied.onPlayEffects ?? []) {
+        // copy の入れ子は 1 段まで（copy を copy しない）。
+        if (inner.type === "copyPreviousOnPlay") {
+          record(inner.type, "nested_copy");
+          continue;
+        }
+        if (INNER_BLOCKED_TYPES.has(inner.type)) {
+          record(inner.type, "blocked_effect");
+          continue;
+        }
+        try {
+          applyOnPlayEffect(state, inner, innerCtx, control);
+          record(inner.type, null);
+        } catch (error) {
+          // 対象の不足・不正で play 全体を巻き戻さない。理由を残して次へ。
+          const message = error instanceof Error ? error.message : String(error);
+          record(inner.type, message);
+        }
       }
       return;
     }

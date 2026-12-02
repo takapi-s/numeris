@@ -1,3 +1,4 @@
+import type { AbilityLogEvent } from "../abilities/AbilityTypes";
 import type { AbilityName } from "../abilities/AbilityTypes";
 
 export type CardColor = "red" | "green" | "blue" | "yellow";
@@ -44,4 +45,6 @@ export type GameState = {
   lastPassed?: { playerId: string; displayName: string; turnNumber: number } | null;
   /** 終了理由。`player_left` は退出による不戦勝（勝者は残ったプレイヤー）。 */
   finishReason?: "player_left" | null;
+  /** 直近のプレイで解決したアビリティ（copy のスキップ理由を含む。ログ・UI 用）。 */
+  lastAbilityEvents?: AbilityLogEvent[] | null;
 };

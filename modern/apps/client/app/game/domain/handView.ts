@@ -33,8 +33,15 @@ export function isCardPlayable(
   return canPlayWithTraits(ruleBase, ability?.traitEffects);
 }
 
-function requirementOf(ability: AbilityDefinition | null): HandCardRequirement {
-  const effects = ability?.onPlayEffects ?? [];
+function requirementOf(
+  ability: AbilityDefinition | null,
+  copiedAbility: AbilityDefinition | null = null,
+): HandCardRequirement {
+  const own = ability?.onPlayEffects ?? [];
+  // copy は「コピー元の効果」を実行するので、対象選択もコピー元に合わせる。
+  const effects = own.some((e) => e.type === "copyPreviousOnPlay") && copiedAbility
+    ? (copiedAbility.onPlayEffects ?? [])
+    : own;
   if (effects.some((e) => e.type === "giveCardToTarget")) return "playerThenCard";
   if (effects.some((e) => e.type === "discardOwnCard" || e.type === "transformOwnCardAbility")) {
     return "card";
@@ -92,10 +99,16 @@ export function describeHand(
   const hand = state.hands?.[viewerPlayerId] ?? [];
   const top = state.discardPile?.[0] ?? null;
 
+  // copy のコピー元は「場の 2 番目」。
+  const previous = state.discardPile?.[1] ?? null;
+  const previousAbility = previous?.abilityName
+    ? (abilitiesByName.get(previous.abilityName) ?? null)
+    : null;
+
   return hand.map((card) => {
     const ability = card.abilityName ? (abilitiesByName.get(card.abilityName) ?? null) : null;
     const playable = isCardPlayable(card, top, ability);
-    const requirement = playable ? requirementOf(ability) : null;
+    const requirement = playable ? requirementOf(ability, previousAbility) : null;
     const reason = playable ? null : unplayableReason(card, top, ability);
     return {
       card,

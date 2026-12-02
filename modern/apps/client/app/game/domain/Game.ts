@@ -1,5 +1,6 @@
 import { applyOnPlay, applyTraitsOnTurnStart, canPlayWithTraits } from "../abilities/AbilityEngine";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
+import { createPlayControl } from "../abilities/AbilityTypes";
 import type { DrawReason, GameCard, GameState, GameStatus } from "./GameState";
 import { drawOneCard, reshuffleDiscardIntoDeck } from "./drawPile";
 
@@ -45,6 +46,7 @@ function normalizeState(state: GameState): GameState {
   legacyState.lastLeft ??= null;
   legacyState.lastPassed ??= null;
   legacyState.finishReason ??= null;
+  legacyState.lastAbilityEvents ??= null;
   return legacyState;
 }
 
@@ -172,10 +174,13 @@ export class Game {
           targetPlayerId: options?.targetPlayerId,
           abilitiesByName: this.abilitiesByName,
         })
-      : { skipNext: false, extraTurn: false };
+      : createPlayControl();
 
+    // copy のスキップ理由などを UI / ログへ渡せるように残す。
+    this.state.lastAbilityEvents = control.abilityEvents ?? [];
     this.markProgress();
-    // 勝者になれるのは「このプレイで 0 枚になった本人」だけ（他人の空手札は見ない）。
+    // 0 枚になったら勝ち（出して・渡して・捨てて のいずれでも）。
+    // hands にキーが無い人は対象外（欠損を 0 枚と見なさない）。
     this.resolveHands(actorPlayerId, playedLastCard);
     if (this.state.status !== "playing") return;
 
@@ -239,13 +244,11 @@ export class Game {
    *   欠損を「0 枚」と解釈すると、途中参加や古い状態で誤って勝者になる。
    * - `actorPlayerId` を渡したときは「そのプレイで 0 枚になった人」だけを勝者にする。
    */
-  private resolveHands(actorPlayerId?: string, playedLastCard = true): void {
+  private resolveHands(actorPlayerId?: string, _playedLastCard = true): void {
     const hands = this.state.hands ?? {};
-    if (actorPlayerId !== undefined) {
-      const actorHand = hands[actorPlayerId];
-      if (!Array.isArray(actorHand) || actorHand.length > 0) return;
-      // 効果（捨てる・配り直すなど）で 0 枚になっただけなら上がりではない。
-      if (!playedLastCard) return;
+    if (actorPlayerId !== undefined && !Array.isArray(hands[actorPlayerId])) {
+      // hands にキーが無い人は勝者候補にしない（欠損 ≠ 0 枚）。
+      return;
     }
 
     // 手札が「配列として存在する」人だけを走査する（キー欠損は 0 枚ではない）。

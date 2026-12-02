@@ -43,13 +43,13 @@ describe("buildGameLogPayload", () => {
     const s = state();
     const payload = buildGameLogPayload({
       seq: 9,
-      type: "win_declined",
+      type: "win_checked",
       state: s,
       actorPlayerId: "p1",
       decision: {
         status: "playing",
         winnerPlayerId: null,
-        reason: "hand_empty_without_play",
+        reason: "hand_empty_by_effect",
         detail: {
           actorEmptyHand: true,
           playedLastCard: false,
@@ -61,8 +61,8 @@ describe("buildGameLogPayload", () => {
       },
     });
 
-    expect(payload.type).toBe("win_declined");
-    expect(payload.reason).toBe("hand_empty_without_play");
+    expect(payload.type).toBe("win_checked");
+    expect(payload.reason).toBe("hand_empty_by_effect");
   });
 
   it("actionId（クライアント生成）をそのまま載せる", () => {
