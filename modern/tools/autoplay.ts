@@ -4,7 +4,7 @@
  * 使い方:
  *   node_modules/.bin/tsx tools/autoplay.ts
  *   node_modules/.bin/tsx tools/autoplay.ts --games 100 --players 2 --seed 1
- *   node_modules/.bin/tsx tools/autoplay.ts --players mixed   # 2/3/4 人を巡回
+ *   node_modules/.bin/tsx tools/autoplay.ts --players mixed   # 2/3/4/5 人を巡回
  *
  * 本番 DB / HTTP / wrangler には一切触れない。`Game` をプロセス内で生成して回すだけ。
  * 失敗時は seed・操作番号・直前 10 手・状態 JSON を出し、
@@ -19,7 +19,10 @@ import {
   formatFailureDump,
   runAutoplayGame,
 } from "../apps/client/app/game/domain/autoplay";
-import type { AutoplayGameResult } from "../apps/client/app/game/domain/autoplay";
+import type {
+  AutoplayGameResult,
+  AutoplayPlayerCount,
+} from "../apps/client/app/game/domain/autoplay";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CSV_PATH = resolve(HERE, "../packages/db/seeds/data/NormalDeck.csv");
@@ -27,7 +30,7 @@ const DUMP_DIR = resolve(HERE, "../cache/autoplay");
 
 type CliOptions = {
   games: number;
-  players: "2" | "3" | "4" | "mixed";
+  players: "2" | "3" | "4" | "5" | "mixed";
   seed: number;
   maxActions: number;
   drawPolicy: "playFirst" | "drawFirst";
@@ -52,8 +55,8 @@ function parseArgs(argv: string[]): CliOptions {
         i += 1;
         break;
       case "--players":
-        if (next !== "2" && next !== "3" && next !== "4" && next !== "mixed") {
-          throw new Error(`--players は 2 / 3 / 4 / mixed のいずれかです: ${String(next)}`);
+        if (next !== "2" && next !== "3" && next !== "4" && next !== "5" && next !== "mixed") {
+          throw new Error(`--players は 2 / 3 / 4 / 5 / mixed のいずれかです: ${String(next)}`);
         }
         options.players = next;
         i += 1;
@@ -82,10 +85,10 @@ function parseArgs(argv: string[]): CliOptions {
       case "-h":
         console.log(
           [
-            "usage: tsx tools/autoplay.ts [--games 100] [--players 2|3|4|mixed] [--seed 1] [--max-actions 1000] [--draw-policy play-first|draw-first] [--quiet]",
+            "usage: tsx tools/autoplay.ts [--games 100] [--players 2|3|4|5|mixed] [--seed 1] [--max-actions 1000] [--draw-policy play-first|draw-first] [--quiet]",
             "",
             "  --games       試合数（既定 100）",
-            "  --players     人数（既定 2。mixed で 2/3/4 を巡回）",
+            "  --players     人数（既定 2。mixed で 2/3/4/5 を巡回）",
             "  --seed        先頭試合のシード。試合 g は seed+g で再現できる",
             "  --max-actions 1 試合の操作上限（既定 1000。超えたら FAIL）",
             "  --draw-policy play-first（既定）は出せないときだけ引く。draw-first は毎ターン引き、",
@@ -124,9 +127,11 @@ function readAbilityCounts(): Map<string, number> {
   return counts;
 }
 
-function playerCountFor(index: number, mode: CliOptions["players"]): 2 | 3 | 4 {
-  if (mode === "mixed") return ([2, 3, 4] as const)[index % 3] ?? 2;
-  return Number(mode) as 2 | 3 | 4;
+const PLAYER_COUNTS = [2, 3, 4, 5] as const;
+
+function playerCountFor(index: number, mode: CliOptions["players"]): AutoplayPlayerCount {
+  if (mode === "mixed") return PLAYER_COUNTS[index % PLAYER_COUNTS.length] ?? 2;
+  return Number(mode) as AutoplayPlayerCount;
 }
 
 function average(values: number[]): number {
@@ -184,7 +189,7 @@ function main(): void {
   );
 
   if (options.players === "mixed") {
-    for (const count of [2, 3, 4] as const) {
+    for (const count of [2, 3, 4, 5] as const) {
       const subset = results.filter((r) => r.playerCount === count);
       if (subset.length === 0) continue;
       const subsetTurns = subset.map((r) => r.actions);

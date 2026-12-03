@@ -2,15 +2,19 @@
 /**
  * 自動プレイ検証（第2段・HTTP）。
  *
- * 2 人のプレイヤーを HTTP で作り、部屋作成 → 参加 → 開始 → 決着までを
+ * プレイヤーを HTTP で作り、部屋作成 → 参加 → 開始 → 決着までを
  * 実際のサーバー（Workers）に対して自動で進める。第1段（tools/autoplay.ts）が
  * エンジン直結なのに対し、こちらは画面と同じ経路（form POST / loader）を通す。
  *
  *   # ドライラン（既定。計画だけ出して終了）
  *   node_modules/.bin/tsx tools/autoplay-http.mjs
  *
- *   # ローカルに対して 1 回だけ実行
+ *   # ローカルに対して 1 回だけ実行（既定は 2 人）
  *   node_modules/.bin/tsx tools/autoplay-http.mjs --execute --base-url http://localhost:5173
+ *
+ *   # 5 人対戦
+ *   node_modules/.bin/tsx tools/autoplay-http.mjs --execute --players 5 \
+ *     --base-url http://localhost:5173
  *
  *   # 本番に対して 1 回だけ実行（2 つのゲートが必要）
  *   E2E_ALLOW_PROD=1 DATABASE_URL=postgresql://... \
@@ -56,6 +60,10 @@ const LOCK_TTL_MS = 30 * 60 * 1000;
 export const DEFAULT_MAX_ACTIONS = 300;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const STALL_LIMIT = 100;
+/** 部屋の定員（apps/client/app/domain/repositories/RoomRepository.ts の MAX_ROOM_PLAYERS と揃える）。 */
+export const MAX_PLAYERS = 5;
+/** プレイヤー a〜e。先頭の n 人を使う。 */
+export const PLAYER_KEYS = ["a", "b", "c", "d", "e"];
 
 /* ------------------------------------------------------------------ */
 /* URL / 安全ゲート                                                    */
@@ -113,6 +121,7 @@ export function parseArgs(argv, env = process.env) {
     confirmProd: false,
     force: false,
     cleanup: true,
+    players: 2,
     maxActions: DEFAULT_MAX_ACTIONS,
     drawPolicy: "play-first",
     seed: 4242,
@@ -147,6 +156,15 @@ export function parseArgs(argv, env = process.env) {
         options.maxActions = Number(next);
         i += 1;
         break;
+      case "--players": {
+        const value = Number(next);
+        if (!Number.isInteger(value) || value < 2 || value > MAX_PLAYERS) {
+          throw new Error(`--players は 2〜${MAX_PLAYERS} の整数です: ${String(next)}`);
+        }
+        options.players = value;
+        i += 1;
+        break;
+      }
       case "--draw-policy":
         if (next !== "play-first" && next !== "draw-first") {
           throw new Error(
@@ -201,6 +219,7 @@ const HELP = `usage: tsx tools/autoplay-http.mjs [options]
   --execute              実際に HTTP を送る（既定はドライラン）
   --confirm-prod         本番向けの明示確認（--execute を含む。E2E_ALLOW_PROD=1 も必要）
   --max-actions <n>      1 試合の操作上限（既定 ${DEFAULT_MAX_ACTIONS}）
+  --players <n>          参加人数 2〜${MAX_PLAYERS}（既定 2。a〜e の n 人で遊ぶ）
   --draw-policy <p>      play-first（既定）/ draw-first
   --seed <n>             行動選択のシード（既定 4242）
   --timeout-ms <n>       1 リクエストのタイムアウト（既定 ${DEFAULT_TIMEOUT_MS}）
@@ -493,16 +512,16 @@ function describeState(state) {
   });
 }
 
-function printPlan(options, mode, prodLike, players) {
+function printPlan(options, mode, prodLike, playerNames) {
   console.log("== 実行計画（ドライラン）==");
   console.log(`base=${options.baseUrl}`);
   console.log(`prod-like=${prodLike ? "yes" : "no"}  mode=${mode}`);
-  console.log(`players=${players.a} / ${players.b}`);
-  const expectedRequests = 8 + 47 * 2;
+  console.log(`players(${playerNames.length})=${playerNames.join(" / ")}`);
+  const baseRequests = 3 * playerNames.length + 2;
   console.log(
-    "flow: POST /player/setup ×2 → POST /?index(create_room) → POST /?index(join_by_code)",
+    `flow: POST /player/setup ×${playerNames.length} → POST /?index(create_room) → POST /?index(join_by_code) ×${playerNames.length - 1}`,
   );
-  console.log("      → GET /rooms/<code> ×2 → POST /rooms/<code>(start_game)");
+  console.log(`      → GET /rooms/<code> ×${playerNames.length} → POST /rooms/<code>(start_game)`);
   console.log("      → GET /game/<code>.data / POST /game/<code>.data（1 操作 = 2 リクエスト）");
   console.log(
     `max-actions=${options.maxActions} draw-policy=${options.drawPolicy} seed=${options.seed}`,
@@ -515,7 +534,7 @@ function printPlan(options, mode, prodLike, players) {
     `後始末: ${options.cleanup ? "rooms / players を削除（ログは残す）" : "--keep-data のため削除しない"}`,
   );
   console.log(
-    `見込み: リクエスト ~${options.maxActions * 2 + 8} 件（上限時）。第1段の実測では 2 人戦 avg 47.1 操作 → 約 ${expectedRequests} 件`,
+    `見込み: リクエスト ~${options.maxActions * 2 + baseRequests} 件（上限時）。第1段の実測では 2 人戦 avg 47.1 操作 → 約 ${baseRequests + 94} 件（2 人時）`,
   );
   console.log(
     "見込みログ: 第1段 seed=4242 の 50 試合平均で game_events 112.9 行 / ui_events 47.1 行（1 試合あたり）",
@@ -528,21 +547,18 @@ function printPlan(options, mode, prodLike, players) {
 export async function runOnce(options, players, prodLike) {
   const recorder = [];
   const timestamp = Date.now();
-  const names = { a: `e2e-a-${timestamp}`, b: `e2e-b-${timestamp}` };
-  players.a = new PlayerHttp({
-    baseUrl: options.baseUrl,
-    displayName: names.a,
-    timeoutMs: options.timeoutMs,
-    recorder,
-    tag: "A",
-  });
-  players.b = new PlayerHttp({
-    baseUrl: options.baseUrl,
-    displayName: names.b,
-    timeoutMs: options.timeoutMs,
-    recorder,
-    tag: "B",
-  });
+  const playerCount = options.players ?? 2;
+  const playerKeys = PLAYER_KEYS.slice(0, playerCount);
+  const names = Object.fromEntries(playerKeys.map((key) => [key, `e2e-${key}-${timestamp}`]));
+  for (const key of playerKeys) {
+    players[key] = new PlayerHttp({
+      baseUrl: options.baseUrl,
+      displayName: names[key],
+      timeoutMs: options.timeoutMs,
+      recorder,
+      tag: key.toUpperCase(),
+    });
+  }
 
   const anomalies = [];
   const actions = [];
@@ -563,10 +579,8 @@ export async function runOnce(options, players, prodLike) {
 
   try {
     // 1) プレイヤー作成
-    for (const [key, player] of [
-      ["a", players.a],
-      ["b", players.b],
-    ]) {
+    for (const key of playerKeys) {
+      const player = players[key];
       const { response, error } = await player.request("POST", "/player/setup", {
         form: { displayName: player.displayName },
         tag: `${key}-setup`,
@@ -600,27 +614,26 @@ export async function runOnce(options, players, prodLike) {
       console.log(`room=${roomCode}（作成: ${players.a.displayName}）`);
     }
 
-    // 3) 参加（B）
-    {
-      const { response, error } = await players.b.request("POST", "/?index", {
+    // 3) 参加（2 人目以降）
+    for (const key of playerKeys.slice(1)) {
+      const player = players[key];
+      const { response, error } = await player.request("POST", "/?index", {
         form: { intent: "join_by_code", code: roomCode },
-        tag: "join-room",
+        tag: `${key}-join`,
       });
-      if (error) throw new Error(`join_by_code が失敗しました: ${error}`);
+      if (error) throw new Error(`join_by_code (${key}) が失敗しました: ${error}`);
       if (response.status !== 302 && response.status !== 303) {
         throw new Error(
-          `join_by_code が ${response.status} を返しました: ${await players.b.text(response)}`,
+          `join_by_code (${key}) が ${response.status} を返しました: ${await player.text(response)}`,
         );
       }
-      await players.b.discard(response);
-      console.log(`join=${players.b.displayName}`);
+      await player.discard(response);
+      console.log(`join=${player.displayName}`);
     }
 
-    // 4) 待機室を両者が開く（参加の確定とメンバー確認）
-    for (const [key, player] of [
-      ["a", players.a],
-      ["b", players.b],
-    ]) {
+    // 4) 待機室を全員が開く（参加の確定とメンバー確認）
+    for (const key of playerKeys) {
+      const player = players[key];
       const { response, error } = await player.request("GET", `/rooms/${roomCode}`, {
         tag: `${key}-room`,
       });
@@ -669,9 +682,14 @@ export async function runOnce(options, players, prodLike) {
     gameId = loaderData.game.id;
     players.a.playerId = loaderData.me.playerId;
     const statePlayers = loaderData.game.state.players ?? [];
-    const bEntry = statePlayers.find((p) => p.displayName === players.b.displayName);
-    if (!bEntry) throw new Error(`state.players に ${players.b.displayName} が見つかりません`);
-    players.b.playerId = bEntry.playerId;
+    if (statePlayers.length !== playerKeys.length) {
+      fail("participants", `参加者が ${statePlayers.length} 人です（期待 ${playerKeys.length}）`);
+    }
+    for (const key of playerKeys.slice(1)) {
+      const entry = statePlayers.find((p) => p.displayName === players[key].displayName);
+      if (!entry) throw new Error(`state.players に ${players[key].displayName} が見つかりません`);
+      players[key].playerId = entry.playerId;
+    }
 
     const abilitiesByName = new Map((loaderData.abilities ?? []).map((a) => [a.name, a]));
     console.log(`game=${gameId} players=${statePlayers.map((p) => p.displayName).join(" / ")}`);
@@ -692,7 +710,8 @@ export async function runOnce(options, players, prodLike) {
       if (state.status !== "playing") break;
       const actor = state.currentTurnPlayerId;
       const player =
-        actor === players.a.playerId ? players.a : actor === players.b.playerId ? players.b : null;
+        playerKeys.map((key) => players[key]).find((candidate) => candidate.playerId === actor) ??
+        null;
       if (!player) {
         fail("turn_owner", `手番の playerId が参加者にありません: ${actor}`);
         break;
@@ -847,7 +866,8 @@ export async function runOnce(options, players, prodLike) {
     roomCode,
     gameId,
     players: names,
-    playerIds: { a: players.a.playerId, b: players.b.playerId },
+    playerIds: Object.fromEntries(playerKeys.map((key) => [key, players[key].playerId])),
+    playerCount: playerKeys.length,
     actions: actions.length,
     maxActions: options.maxActions,
     status: finalState?.status ?? null,
@@ -1028,7 +1048,7 @@ function printSummary(summary, db) {
   console.log("");
   console.log("== 結果 ==");
   console.log(`game=${summary.gameId} room=${summary.roomCode} base=${summary.baseUrl}`);
-  console.log(`players=${summary.players.a} / ${summary.players.b}`);
+  console.log(`players=${Object.values(summary.players).join(" / ")}`);
   console.log(
     `actions=${summary.actions}（上限 ${summary.maxActions}） status=${summary.status} ` +
       `winner=${summary.winner ?? "-"} turn=${summary.turnNumber}`,
@@ -1098,7 +1118,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     allowProd: env.E2E_ALLOW_PROD === "1",
     prodLike,
   });
-  const plannedNames = { a: "e2e-a-<ts>", b: "e2e-b-<ts>" };
+  const plannedNames = PLAYER_KEYS.slice(0, options.players).map((key) => `e2e-${key}-<ts>`);
 
   if (mode.mode === "refuse") {
     console.error(`拒否: ${mode.reason}`);

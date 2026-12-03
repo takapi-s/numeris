@@ -87,9 +87,11 @@ export type AutoplayGameResult = {
   finalState: GameState;
 };
 
+export type AutoplayPlayerCount = 2 | 3 | 4 | 5;
+
 export type AutoplayOptions = {
   seed: number;
-  playerCount: 2 | 3 | 4;
+  playerCount: AutoplayPlayerCount;
   abilities: AbilityDefinition[];
   /** アビリティ名 -> デッキに入る枚数（NormalDeck.csv の number 列）。 */
   abilityCounts: ReadonlyMap<string, number>;

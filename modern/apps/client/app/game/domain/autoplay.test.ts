@@ -6,6 +6,7 @@ import type { GameCard, GameState } from "./GameState";
 import {
   DECK_CARD_COUNT,
   buildAbilityDefinitions,
+  buildProductionDeck,
   cardSignature,
   checkCardConservation,
   checkZeroHands,
@@ -74,12 +75,12 @@ function gameFixture(): { state: GameState; abilities: AbilityDefinition[] } {
 }
 
 describe("自動プレイ: 不変条件", () => {
-  it("シード付きで 60 試合（2/3/4 人）回して異常が出ない", async () => {
+  it("シード付きで 60 試合（2/3/4/5 人）回して異常が出ない", async () => {
     const abilityCounts = await loadAbilityCounts();
     const abilities = buildAbilityDefinitions(abilityCounts);
 
     for (let i = 0; i < 60; i++) {
-      const playerCount = ([2, 3, 4] as const)[i % 3] ?? 2;
+      const playerCount = ([2, 3, 4, 5] as const)[i % 4] ?? 2;
       const result = runAutoplayGame({
         seed: 7000 + i,
         playerCount,
@@ -91,6 +92,42 @@ describe("自動プレイ: 不変条件", () => {
         [],
       );
       expect(["finished", "draw"]).toContain(result.status);
+      expect(totalCardCount(result.finalState)).toBe(DECK_CARD_COUNT);
+      if (result.status === "finished") {
+        const winner = result.finalState.winnerPlayerId;
+        expect(winner).not.toBeNull();
+        expect(result.finalState.hands[winner ?? ""]).toHaveLength(0);
+      }
+    }
+  });
+
+  it("5 人でも初期配布 7×5 で 60 枚のまま決着する", async () => {
+    const abilityCounts = await loadAbilityCounts();
+    const abilities = buildAbilityDefinitions(abilityCounts);
+
+    // 初期配布: 7 枚 × 5 人 + 場 1 枚 = 36 枚（残り 24 枚が山札）で 60 枚を保つ。
+    const initialDeck = buildProductionDeck(abilityCounts);
+    const initial = makeInitialState({
+      players: [1, 2, 3, 4, 5].map((n) => ({ playerId: `p${n}`, displayName: `P${n}` })),
+      deck: initialDeck,
+    });
+    expect(Object.values(initial.hands).map((hand) => hand.length)).toEqual([7, 7, 7, 7, 7]);
+    expect(totalCardCount(initial)).toBe(DECK_CARD_COUNT);
+
+    for (let i = 0; i < 12; i++) {
+      const result = runAutoplayGame({
+        seed: 9000 + i,
+        playerCount: 5,
+        abilities,
+        abilityCounts,
+      });
+
+      expect(result.playerCount).toBe(5);
+      expect(result.anomalies, `seed=${result.seed} ${JSON.stringify(result.anomalies)}`).toEqual(
+        [],
+      );
+      expect(["finished", "draw"]).toContain(result.status);
+      expect(Object.keys(result.finalState.hands)).toHaveLength(5);
       expect(totalCardCount(result.finalState)).toBe(DECK_CARD_COUNT);
       if (result.status === "finished") {
         const winner = result.finalState.winnerPlayerId;

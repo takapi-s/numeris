@@ -108,6 +108,14 @@ describe("引数", () => {
     expect(parseArgs(["--keep-data"], {}).cleanup).toBe(false);
     expect(parseArgs([], {}).cleanup).toBe(true);
   });
+
+  it("--players は 2〜5 の整数だけを受け付ける", () => {
+    expect(parseArgs([], {}).players).toBe(2);
+    expect(parseArgs(["--players", "5"], {}).players).toBe(5);
+    expect(() => parseArgs(["--players", "1"], {})).toThrow("--players");
+    expect(() => parseArgs(["--players", "6"], {})).toThrow("--players");
+    expect(() => parseArgs(["--players", "2.5"], {})).toThrow("--players");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -430,34 +438,66 @@ function encodeTurboStream(root) {
   return `[${parts.join(",")}]\n`;
 }
 
-function createMockGame() {
-  const deck = Array.from({ length: 57 }, (_, i) => card(`c_${i + 3}`, "blue", i % 10));
-  const state = {
+function createMockGame(playerCount = 2) {
+  if (playerCount === 2) {
+    const deck = Array.from({ length: 57 }, (_, i) => card(`c_${i + 3}`, "blue", i % 10));
+    const state = {
+      version: 1,
+      startedAt: "2026-12-03T00:00:00.000Z",
+      players: [
+        { playerId: "p1", displayName: "P1" },
+        { playerId: "p2", displayName: "P2" },
+      ],
+      turnOrder: ["p1", "p2"],
+      currentTurnPlayerId: "p1",
+      direction: 1,
+      deck,
+      discardPile: [card("c_2", "green", 9)],
+      hands: { p1: [card("c_0", "green", 3)], p2: [card("c_1", "green", 4)] },
+      appliedTraits: {},
+      turnNumber: 1,
+      status: "playing",
+      winnerPlayerId: null,
+      hasDrawnThisTurn: false,
+    };
+    return state;
+  }
+
+  // 5 人: 各手札 2 枚（場と同じ青）・場 1 枚・残りが山札で合計 60 枚。
+  const turnOrder = Array.from({ length: playerCount }, (_, i) => `p${i + 1}`);
+  const hands = {};
+  for (const [i, playerId] of turnOrder.entries()) {
+    hands[playerId] = [card(`h${i + 1}_0`, "blue", i + 1), card(`h${i + 1}_1`, "blue", i + 4)];
+  }
+  const deckSize = DECK_CARD_COUNT - 2 * playerCount - 1;
+  const deck = Array.from({ length: deckSize }, (_, i) => card(`d_${i}`, "blue", i % 10));
+  return {
     version: 1,
     startedAt: "2026-12-03T00:00:00.000Z",
-    players: [
-      { playerId: "p1", displayName: "P1" },
-      { playerId: "p2", displayName: "P2" },
-    ],
-    turnOrder: ["p1", "p2"],
-    currentTurnPlayerId: "p1",
+    players: turnOrder.map((playerId, i) => ({ playerId, displayName: `P${i + 1}` })),
+    turnOrder,
+    currentTurnPlayerId: turnOrder[0],
     direction: 1,
     deck,
-    discardPile: [card("c_2", "green", 9)],
-    hands: { p1: [card("c_0", "green", 3)], p2: [card("c_1", "green", 4)] },
+    discardPile: [card("top", "blue", 9)],
+    hands,
     appliedTraits: {},
     turnNumber: 1,
     status: "playing",
     winnerPlayerId: null,
     hasDrawnThisTurn: false,
   };
-  return state;
 }
 
-async function startMockServer({ failAction = false, rejectFirstPlay = false } = {}) {
-  const game = createMockGame();
+async function startMockServer({
+  failAction = false,
+  rejectFirstPlay = false,
+  playerCount = 2,
+} = {}) {
+  const game = createMockGame(playerCount);
   const requests = [];
   const registered = [];
+  const actionIds = [];
   let rejectedOnce = false;
   const server = createServer((req, res) => {
     let body = "";
@@ -507,7 +547,7 @@ async function startMockServer({ failAction = false, rejectFirstPlay = false } =
       }
       if (req.method === "GET" && url.pathname === "/game/ABC123.data") {
         game.players = registered.map((name, i) => ({
-          playerId: i === 0 ? "p1" : "p2",
+          playerId: `p${i + 1}`,
           displayName: name,
         }));
         sendJsonTurbo({
@@ -529,6 +569,7 @@ async function startMockServer({ failAction = false, rejectFirstPlay = false } =
           return;
         }
         const intent = form.get("intent");
+        const actionId = form.get("actionId");
         if (intent === "play") {
           const cardId = form.get("cardId");
           const hand = game.hands[game.currentTurnPlayerId];
@@ -548,11 +589,13 @@ async function startMockServer({ failAction = false, rejectFirstPlay = false } =
           game.discardPile.unshift(played);
           game.turnNumber += 1;
           game.hasDrawnThisTurn = false;
+          if (actionId) actionIds.push(actionId);
           if (hand.length === 0) {
             game.status = "finished";
             game.winnerPlayerId = game.currentTurnPlayerId;
           } else {
-            game.currentTurnPlayerId = game.turnOrder.find((id) => id !== game.currentTurnPlayerId);
+            const current = game.turnOrder.indexOf(game.currentTurnPlayerId);
+            game.currentTurnPlayerId = game.turnOrder[(current + 1) % game.turnOrder.length];
           }
         } else if (intent === "draw") {
           const hand = game.hands[game.currentTurnPlayerId];
@@ -582,6 +625,7 @@ async function startMockServer({ failAction = false, rejectFirstPlay = false } =
   return {
     baseUrl,
     requests,
+    actionIds,
     close: () => new Promise((resolvePromise) => server.close(resolvePromise)),
     game,
   };
@@ -625,6 +669,43 @@ describe("HTTP 自動プレイ（モックサーバー）", () => {
     // 手札が 1 枚減り、捨て札が 1 枚増えている（60 枚は不変）
     expect(mock.game.hands.p1).toHaveLength(0);
     expect(mock.game.discardPile).toHaveLength(2);
+  });
+
+  it("5 人でも参加・各自の手番で操作・決着まで通る", async () => {
+    mock = await startMockServer({ playerCount: 5 });
+    const options = parseArgs(["--execute", "--players", "5", "--base-url", mock.baseUrl], {});
+    const summary = await runOnce(options, {}, false);
+
+    // 参加 5 人（a〜e）と、状態から解決した playerId が全員揃っている
+    expect(summary.playerCount).toBe(5);
+    expect(Object.keys(summary.players)).toEqual(["a", "b", "c", "d", "e"]);
+    expect(Object.values(summary.playerIds).filter(Boolean)).toHaveLength(5);
+    expect(new Set(Object.values(summary.playerIds)).size).toBe(5);
+
+    // 5 人分の setup / (create 1 + join 4) / room GET が送られている
+    expect(mock.requests.filter((req) => req === "POST /player/setup")).toHaveLength(5);
+    expect(mock.requests.filter((req) => req === "POST /?index")).toHaveLength(5);
+    expect(mock.requests.filter((req) => req === "GET /rooms/ABC123")).toHaveLength(5);
+
+    // 全員が自分の手番で操作している（p1〜p5 が 1 回以上）
+    expect(summary.actionsLog.map((action) => action.actor).length).toBeGreaterThanOrEqual(5);
+    expect(new Set(summary.actionsLog.map((action) => action.actor)).size).toBe(5);
+    expect(summary.actions).toBe(6); // p1..p5 が 1 枚ずつ出し、p1 の 2 枚目で決着
+    expect(summary.status).toBe("finished");
+    expect(summary.winner).toMatch(/^e2e-a-/);
+
+    // 保存則・5xx 計数
+    expect(summary.cards.total).toBe(DECK_CARD_COUNT);
+    expect(summary.cards.signatureStable).toBe(true);
+    expect(summary.http5xx).toBe(0);
+    expect(summary.http4xx).toBe(0);
+    expect(summary.anomalies).toEqual([]);
+
+    // 送った action_id が ui / game 側（モックでは同じ列）と一致する
+    const matched = compareActionIds(summary.actionIds, mock.actionIds, mock.actionIds);
+    expect(matched.ok).toBe(true);
+    expect(matched.sent).toBe(summary.actions);
+    expect(summary.requests).toBe(17 + summary.actions * 2);
   });
 
   it("4xx は不正操作として記録し、別の手で続行する", async () => {
