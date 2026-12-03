@@ -28,6 +28,8 @@ export async function action(args: Route.ActionArgs) {
   }
 
   const dbClient = db({ DATABASE_URL: env.HYPERDRIVE.connectionString });
+  // E2E の操作は実ユーザーと区別できるように印を付ける（掃除を確実にするため）。
+  const isE2E = args.request.headers.get("x-e2e") === "1";
 
   // セッション由来のプレイヤー（未ログインでも記録は受け付ける）
   let playerId: string | null = null;
@@ -57,12 +59,13 @@ export async function action(args: Route.ActionArgs) {
     roomId: event.roomId !== null && roomSet.has(event.roomId) ? event.roomId : null,
     gameId: event.gameId !== null && gameSet.has(event.gameId) ? event.gameId : null,
     playerId,
-    sessionId: null,
+    sessionId: isE2E ? "e2e" : null,
     screen: event.screen,
     controlId: event.controlId,
     actionId: event.actionId,
     payload: {
       ...event.payload,
+      e2e: isE2E ? true : undefined,
       clientSeq: event.clientSeq,
       // 実在しなかった id はログに残す（後で気づけるように）
       rejectedRoomId: event.roomId !== null && !roomSet.has(event.roomId) ? event.roomId : null,

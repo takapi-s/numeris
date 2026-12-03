@@ -143,12 +143,13 @@ export async function action(args: Route.ActionArgs) {
 
   try {
     const actionId = optionalFormValue(form.get("actionId")) ?? undefined;
+    const isE2E = args.request.headers.get("x-e2e") === "1";
     if (intent === "draw") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw", actionId });
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw", actionId, e2e: isE2E });
       return null;
     }
     if (intent === "pass") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass", actionId });
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass", actionId, e2e: isE2E });
       return null;
     }
     if (intent === "play") {
@@ -160,6 +161,7 @@ export async function action(args: Route.ActionArgs) {
         targetCardId: optionalFormValue(form.get("targetCardId")),
         targetPlayerId: optionalFormValue(form.get("targetPlayerId")),
         actionId,
+        e2e: isE2E,
       });
       return null;
     }

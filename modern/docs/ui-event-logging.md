@@ -86,7 +86,45 @@
 同じ `actionId` が並ぶので、「押した（ui）→ 起きた（game）」を1ファイルで追える。
 `ui_events` が未作成の環境では自動でスキップし、`game_events` のみ出す（後方互換）。
 
-## 7. 実装状況
+## 7. E2E と検証データ（2026-12-03 追加）
+
+### 本番 DB を汚さない方針
+
+- E2E の既定 `baseURL` は **`http://localhost:5173`（ローカル）**
+- 本番らしき URL を指定した場合は**起動時に例外**で止まる。意図して実行するときだけ
+  `E2E_ALLOW_PROD=1` を付ける
+- E2E のブラウザは `x-e2e: 1` ヘッダを送る。サーバはこれを見て
+  - `ui_events.session_id = "e2e"` / `payload.e2e = true`
+  - `game_events.payload.e2e = true`
+  を付ける（実ユーザーの行と機械的に区別できる）
+
+### 掃除条件（id を覚えない）
+
+```sql
+-- 1) マーカーの行（player は SET NULL なので先に消す）
+delete from ui_events  where session_id = 'e2e' or payload->>'e2e' = 'true';
+delete from game_events where payload->>'e2e' = 'true';
+-- 2) e2e-% が owner の部屋 → 3) e2e-% のプレイヤー
+delete from rooms r using players p where p.id = r.owner_player_id and p.display_name like 'e2e-%';
+delete from players where display_name like 'e2e-%';
+```
+
+`node modern/e2e/cleanup.mjs` がこの順で実行し、最後に
+`rooms / players / games / game_events / ui_events` の**実数**を出す。
+
+### 突合の検証は「行数」ではなく `action_id`
+
+E2E 自身の操作も `ui_events` に入る（正しい挙動）ため、件数で判定しない。
+`node modern/e2e/verify-actionid.mjs --game <id>` が
+`ui_events.action_id` と `game_events.payload->>'actionId'` を突合し、
+matched / unmatched を出す。matched が 0 なら exit 1。
+
+### ゲーム進行と無関係な操作
+
+`open-rules` / `toggle-bgm` などは `game_id` が **null** で入る（試合に紐づかない）。
+`ui_events.game_id` は nullable なので問題ない。`room_id` は入る。
+
+## 8. 実装状況
 
 | 項目 | 状態 |
 |---|---|

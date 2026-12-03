@@ -277,9 +277,10 @@ export class GameService {
           targetCardId?: string;
           targetPlayerId?: string;
           actionId?: string;
+          e2e?: boolean;
         }
-      | { type: "draw"; actionId?: string }
-      | { type: "pass"; actionId?: string },
+      | { type: "draw"; actionId?: string; e2e?: boolean }
+      | { type: "pass"; actionId?: string; e2e?: boolean },
   ) {
     // クライアントと同じ action_id を game_events / ui_events の両方に載せる。
     // クライアントが送らない場合も、ここで 1 つ発行して相関を保つ。
@@ -368,6 +369,7 @@ export class GameService {
         seqStart: Number(logStats[0]?.maxSeq ?? 0) + 1,
         remaining: Math.max(0, MAX_EVENTS_PER_GAME - usedRows),
         actionId,
+        e2e: intent.e2e ?? false,
       });
       if (logRows.length > 0) {
         await tx.insert(gameEvents).values(
@@ -383,7 +385,7 @@ export class GameService {
           roomId: room.id,
           gameId: row.id,
           playerId: actorPlayerId,
-          sessionId: null,
+          sessionId: intent.e2e ? "e2e" : null,
           screen: "game",
           controlId:
             intent.type === "play" ? "play-card" : intent.type === "draw" ? "draw" : "pass",
@@ -395,6 +397,7 @@ export class GameService {
             targetCardId: intent.type === "play" ? (intent.targetCardId ?? null) : null,
             targetPlayerId: intent.type === "play" ? (intent.targetPlayerId ?? null) : null,
             handCountAfter: nextState.hands?.[actorPlayerId]?.length ?? null,
+            e2e: intent.e2e ? true : undefined,
           },
         });
       }

@@ -50,6 +50,8 @@ export type PlayLogInput = {
   remaining?: number;
   /** クライアントと同じ操作 ID（ui_events と突合する）。 */
   actionId?: string | null;
+  /** E2E の操作なら true（実ユーザーと区別し、掃除を確実にする）。 */
+  e2e?: boolean;
 };
 
 function handCount(state: GameState, playerId: string): number | null {
@@ -93,7 +95,12 @@ export function buildPlayLogs(input: PlayLogInput): PlayLogRow[] {
 
   const push = (type: PlayLogType, payload: Record<string, unknown>) => {
     if (rows.length >= limit) return false;
-    const withSeq = fitPayload({ ...payload, seq, actionId: input.actionId ?? null });
+    const withSeq = fitPayload({
+      ...payload,
+      seq,
+      actionId: input.actionId ?? null,
+      ...(input.e2e ? { e2e: true } : {}),
+    });
     assertNoForbiddenKeys(withSeq);
     rows.push({ type, payload: withSeq });
     seq += 1;

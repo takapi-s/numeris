@@ -185,6 +185,26 @@ describe("buildPlayLogs", () => {
     }
   });
 
+  it("E2E の操作は payload.e2e = true で印が付く", () => {
+    const rows = playAndLog(base([card("last3", "red", 1)]), "last3");
+    const withoutFlag = rows.every((row) => row.payload.e2e === undefined);
+    expect(withoutFlag).toBe(true);
+
+    const state = base([card("last4", "red", 1)]);
+    const previous = structuredClone(state);
+    const game = Game.from(state, abilities);
+    game.playCard("p1", "last4");
+    const marked = buildPlayLogs({
+      previousState: previous,
+      nextState: game.getState(),
+      actorPlayerId: "p1",
+      intent: { type: "play", cardId: "last4" },
+      seqStart: 1,
+      e2e: true,
+    });
+    expect(marked.every((row) => row.payload.e2e === true)).toBe(true);
+  });
+
   it("禁止キーは payload に入らない（actorPlayerId / cardId のみ）", () => {
     const rows = playAndLog(base([card("last2", "red", 1)]), "last2");
     for (const row of rows) {
