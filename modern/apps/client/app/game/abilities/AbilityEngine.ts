@@ -40,9 +40,6 @@ export const INTERACTIVE_EFFECT_TYPES = new Set<string>([
   "transformOwnCardAbility",
 ]);
 
-/** copy では複製しない効果（入れ子 copy と、対象を引き継げない特殊効果）。 */
-const INNER_BLOCKED_TYPES = new Set<string>([""]);
-
 function handOf(state: GameState, playerId: string): GameCard[] {
   const existing = state.hands[playerId];
   if (existing) return existing;
@@ -322,10 +319,6 @@ function applyOnPlayEffect(
         // copy の入れ子は 1 段まで（copy を copy しない）。
         if (inner.type === "copyPreviousOnPlay") {
           record(inner.type, "nested_copy");
-          continue;
-        }
-        if (INNER_BLOCKED_TYPES.has(inner.type)) {
-          record(inner.type, "blocked_effect");
           continue;
         }
         try {
