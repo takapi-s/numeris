@@ -4,7 +4,8 @@
  * - DB に触らない（テストはこの関数だけで検証できる）
  * - `seq` は**試合内の連番**（呼び出し側が同じ gameId の既存最大 seq + 1 を渡す）
  * - payload は 2KB を超えたら詳細を落として `truncated: true` を残す
- * - 1 試合 200 行の上限を超える分は落とし、`dropped: true` を残す
+ * - 1 試合 1,000 行まで書く。超えた分は書かないが、**落ちたことを記録**する
+ *   （呼び出し側が `log_truncated` を ui_events に残す）
  * - 書き込み直前に `assertNoForbiddenKeys` で秘密キーを弾く
  */
 
@@ -13,7 +14,7 @@ import { assertNoForbiddenKeys } from "./gameLog";
 import type { GameState } from "./GameState";
 import { decideWin } from "./winDecision";
 
-export const MAX_EVENTS_PER_GAME = 200;
+export const MAX_EVENTS_PER_GAME = 1000;
 export const MAX_PAYLOAD_BYTES = 2048;
 
 export type PlayLogType =

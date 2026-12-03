@@ -49,6 +49,7 @@ import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
 import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
+import { uiLogger } from "../../lib/uiLog";
 import { useAudioEngine } from "../../audio/AudioProvider";
 import { BgmToggle } from "../../components/audio/BgmToggle";
 import { useGameAudio } from "../../hooks/useGameAudio";
@@ -221,6 +222,22 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const state = game?.state ?? null;
 
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  // カード選択→対象選択→プレイ を同じ action_id で相関させる。
+  const actionIdRef = useRef<string | null>(null);
+  const currentActionId = () => {
+    if (!actionIdRef.current) actionIdRef.current = uiLogger().newActionId();
+    return actionIdRef.current;
+  };
+  const logUi = (controlId: string, payload: Record<string, unknown> = {}) => {
+    uiLogger().log({
+      screen: "game",
+      controlId,
+      actionId: currentActionId(),
+      roomId: room.id,
+      gameId: game?.id ?? null,
+      payload,
+    });
+  };
   const [targetPlayerId, setTargetPlayerId] = useState<string | null>(null);
   const [targetCardId, setTargetCardId] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
@@ -398,6 +415,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const playCard = (card: (typeof hand)[number]) => {
     if (!card.playable || !result.canAct) return;
     if (card.requirement) {
+      actionIdRef.current = uiLogger().newActionId();
+      logUi("select-card", { cardId: card.card.id, requirement: card.requirement });
       setSelectedCardId(card.card.id);
       setTargetPlayerId(null);
       setTargetCardId(null);
@@ -407,7 +426,13 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     // 手札カードの矩形 → 捨て札へ飛ばす（状態更新の前に起点を測る）。
     startPlayFlight(card.card, card.card.id);
     submit(
-      { intent: "play", cardId: card.card.id, targetCardId: "", targetPlayerId: "" },
+      {
+        intent: "play",
+        cardId: card.card.id,
+        targetCardId: "",
+        targetPlayerId: "",
+        actionId: currentActionId(),
+      },
       {
         method: "post",
       },
@@ -415,6 +440,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   };
   /** 対象選択の待ち状態を捨てる（パス・引く・キャンセルで使う）。 */
   const cancelPendingSelection = () => {
+    if (selectedCardId || targetPlayerId || targetCardId) logUi("cancel-selection");
     setSelectedCardId(null);
     setTargetPlayerId(null);
     setTargetCardId(null);
@@ -1205,7 +1231,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                     isTurn={o.playerId === table.currentTurnPlayerId}
                     placement={i < 2 ? "top" : "side"}
                     selectable={needsPlayer && result.canAct}
-                    onSelect={() => setTargetPlayerId(o.playerId)}
+                    onSelect={() => {
+                      setTargetPlayerId(o.playerId);
+                      logUi("select-target-player", { targetPlayerId: o.playerId });
+                    }}
                   />
                 </div>
               );
@@ -1673,10 +1702,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                         if (needsCard) {
                           if (h.card.id === selectedCardId) return;
                           setTargetCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                          logUi("select-target-card", { targetCardId: h.card.id });
                           return;
                         }
                         if (!h.playable) return;
                         setSelectedCardId((cur) => (cur === h.card.id ? null : h.card.id));
+                        logUi("select-card", { cardId: h.card.id });
                         setTargetPlayerId(null);
                         setTargetCardId(null);
                       }}

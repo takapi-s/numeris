@@ -143,7 +143,7 @@ describe("buildPlayLogs", () => {
     expect(rows.some((row) => row.type === "target_selected")).toBe(true);
   });
 
-  it("200 行の上限を超える行は作らない", () => {
+  it("上限（1,000行）を超える行は作らない", () => {
     const rows = playAndLog(
       base([{ ...card("give", "red", 1), abilityName: "give" }, card("hand-over", "red", 2)]),
       "give",
@@ -160,7 +160,7 @@ describe("buildPlayLogs", () => {
     });
     expect(rows.length).toBeGreaterThan(0);
     expect(limited.length).toBeLessThanOrEqual(2);
-    expect(MAX_EVENTS_PER_GAME).toBe(200);
+    expect(MAX_EVENTS_PER_GAME).toBe(1000);
   });
 
   it("actionId が全行の payload に同じ値で載る（ui_events と突合できる）", () => {
@@ -203,6 +203,28 @@ describe("buildPlayLogs", () => {
       e2e: true,
     });
     expect(marked.every((row) => row.payload.e2e === true)).toBe(true);
+  });
+
+  it("999 行まで書ける（上限は 1,000）", () => {
+    const rows = buildPlayLogs({
+      previousState: base([card("last9", "red", 1)]),
+      nextState: base([card("last9", "red", 1)]),
+      actorPlayerId: "p1",
+      intent: { type: "draw" },
+      seqStart: 1,
+      remaining: MAX_EVENTS_PER_GAME - 1,
+    });
+    expect(rows).toHaveLength(1);
+    // remaining が 0 なら 1 行も書かない（呼び出し側が log_truncated を残す）
+    const none = buildPlayLogs({
+      previousState: base([card("last10", "red", 1)]),
+      nextState: base([card("last10", "red", 1)]),
+      actorPlayerId: "p1",
+      intent: { type: "draw" },
+      seqStart: 1,
+      remaining: 0,
+    });
+    expect(none).toHaveLength(0);
   });
 
   it("禁止キーは payload に入らない（actorPlayerId / cardId のみ）", () => {

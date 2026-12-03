@@ -353,24 +353,48 @@ export class GameService {
         .from(gameEvents)
         .where(eq(gameEvents.gameId, row.id));
       const usedRows = Number(logStats[0]?.total ?? 0);
-      const logRows = buildPlayLogs({
+      const logInput = {
         previousState,
         nextState,
         actorPlayerId,
         intent:
           intent.type === "play"
             ? {
-                type: "play",
+                type: "play" as const,
                 cardId: intent.cardId,
                 targetCardId: intent.targetCardId ?? null,
                 targetPlayerId: intent.targetPlayerId ?? null,
               }
             : { type: intent.type },
         seqStart: Number(logStats[0]?.maxSeq ?? 0) + 1,
-        remaining: Math.max(0, MAX_EVENTS_PER_GAME - usedRows),
         actionId,
         e2e: intent.e2e ?? false,
-      });
+      };
+      const remaining = Math.max(0, MAX_EVENTS_PER_GAME - usedRows);
+      const logRows = buildPlayLogs({ ...logInput, remaining });
+      // 上限に達して書けなかった分は、落ちたこと自体を残す（黙って捨てない）。
+      const intendedRows = buildPlayLogs({ ...logInput, remaining: Number.MAX_SAFE_INTEGER });
+      const droppedAfterCap = Math.max(0, intendedRows.length - (usedRows + logRows.length > MAX_EVENTS_PER_GAME ? MAX_EVENTS_PER_GAME - usedRows : logRows.length));
+      if (droppedAfterCap > 0 || (logRows.length === 0 && intendedRows.length > 0)) {
+        // 1,000 行の上限に達した。以降の記録が欠けたことを明示する。
+        await tx.insert(uiEvents).values({
+          roomId: room.id,
+          gameId: row.id,
+          playerId: actorPlayerId,
+          sessionId: intent.e2e ? "e2e" : null,
+          screen: "game",
+          controlId: "log_truncated",
+          actionId,
+          payload: {
+            source: "server-intent",
+            reason: "events_cap_reached",
+            cap: MAX_EVENTS_PER_GAME,
+            droppedAfterCap: Math.max(droppedAfterCap, intendedRows.length),
+            intent: intent.type,
+            e2e: intent.e2e ? true : undefined,
+          },
+        });
+      }
       if (logRows.length > 0) {
         await tx.insert(gameEvents).values(
           logRows.map((log) => ({
