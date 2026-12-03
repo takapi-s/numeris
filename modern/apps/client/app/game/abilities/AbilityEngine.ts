@@ -33,13 +33,6 @@ const IMPLEMENTED_EFFECT_TYPES = new Set<string>([
   "transformOwnCardAbility",
 ]);
 
-/** 対象の指定が必要な効果（UI が対象選択を出す対象）。copy でも複製する。 */
-export const INTERACTIVE_EFFECT_TYPES = new Set<string>([
-  "discardOwnCard",
-  "giveCardToTarget",
-  "transformOwnCardAbility",
-]);
-
 function handOf(state: GameState, playerId: string): GameCard[] {
   const existing = state.hands[playerId];
   if (existing) return existing;

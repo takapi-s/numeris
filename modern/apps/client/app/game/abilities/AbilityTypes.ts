@@ -79,9 +79,3 @@ export type PlayControl = {
 export function createPlayControl(): PlayControl {
   return { skipNext: false, extraTurn: false, abilityEvents: [] };
 }
-
-/** 共有インスタンス（配列を持たないので spread して使わないこと）。 */
-export const NO_PLAY_CONTROL: Omit<PlayControl, "abilityEvents"> = {
-  skipNext: false,
-  extraTurn: false,
-};
