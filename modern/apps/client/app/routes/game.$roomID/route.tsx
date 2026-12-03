@@ -142,12 +142,13 @@ export async function action(args: Route.ActionArgs) {
   }
 
   try {
+    const actionId = optionalFormValue(form.get("actionId")) ?? undefined;
     if (intent === "draw") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw" });
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw", actionId });
       return null;
     }
     if (intent === "pass") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass" });
+      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass", actionId });
       return null;
     }
     if (intent === "play") {
@@ -158,6 +159,7 @@ export async function action(args: Route.ActionArgs) {
         cardId,
         targetCardId: optionalFormValue(form.get("targetCardId")),
         targetPlayerId: optionalFormValue(form.get("targetPlayerId")),
+        actionId,
       });
       return null;
     }

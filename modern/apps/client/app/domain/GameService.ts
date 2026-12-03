@@ -1,5 +1,5 @@
 import { db } from "@packages/db/client.server";
-import { gameEvents, games, players, rooms } from "@packages/db/schemas";
+import { gameEvents, games, players, rooms, uiEvents } from "@packages/db/schemas";
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import type { AbilityDefinition } from "../game/abilities/AbilityTypes";
 import { Game, makeInitialState } from "../game/domain/Game";
@@ -271,10 +271,20 @@ export class GameService {
     roomPublicId: string,
     actorPlayerId: string,
     intent:
-      | { type: "play"; cardId: string; targetCardId?: string; targetPlayerId?: string }
-      | { type: "draw" }
-      | { type: "pass" },
+      | {
+          type: "play";
+          cardId: string;
+          targetCardId?: string;
+          targetPlayerId?: string;
+          actionId?: string;
+        }
+      | { type: "draw"; actionId?: string }
+      | { type: "pass"; actionId?: string },
   ) {
+    // クライアントと同じ action_id を game_events / ui_events の両方に載せる。
+    // クライアントが送らない場合も、ここで 1 つ発行して相関を保つ。
+    const actionId =
+      intent.actionId ?? (globalThis.crypto?.randomUUID?.() ?? `srv-${Date.now()}`);
     return this.dbClient.transaction(async (tx) => {
       const roomRows = await tx
         .select({ id: rooms.id })
@@ -357,6 +367,7 @@ export class GameService {
             : { type: intent.type },
         seqStart: Number(logStats[0]?.maxSeq ?? 0) + 1,
         remaining: Math.max(0, MAX_EVENTS_PER_GAME - usedRows),
+        actionId,
       });
       if (logRows.length > 0) {
         await tx.insert(gameEvents).values(
@@ -367,6 +378,25 @@ export class GameService {
             payload: log.payload,
           })),
         );
+        // 押した操作そのものも ui_events に残し、同じ action_id で突合できるようにする。
+        await tx.insert(uiEvents).values({
+          roomId: room.id,
+          gameId: row.id,
+          playerId: actorPlayerId,
+          sessionId: null,
+          screen: "game",
+          controlId:
+            intent.type === "play" ? "play-card" : intent.type === "draw" ? "draw" : "pass",
+          actionId,
+          payload: {
+            source: "server-intent",
+            intent: intent.type,
+            cardId: intent.type === "play" ? intent.cardId : null,
+            targetCardId: intent.type === "play" ? (intent.targetCardId ?? null) : null,
+            targetPlayerId: intent.type === "play" ? (intent.targetPlayerId ?? null) : null,
+            handCountAfter: nextState.hands?.[actorPlayerId]?.length ?? null,
+          },
+        });
       }
 
       // 終了確定（勝者 or 引き分け）はルーム状態とイベントに残す。以前は games.state だけが更新され、

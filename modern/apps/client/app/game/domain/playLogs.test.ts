@@ -163,6 +163,28 @@ describe("buildPlayLogs", () => {
     expect(MAX_EVENTS_PER_GAME).toBe(200);
   });
 
+  it("actionId が全行の payload に同じ値で載る（ui_events と突合できる）", () => {
+    const state = base([card("give", "red", 1), card("hand-over", "red", 2)]);
+    state.hands.p1 = [{ ...card("give", "red", 1), abilityName: "give" }, card("hand-over", "red", 2)];
+    const previous = structuredClone(state);
+    const game = Game.from(state, abilities);
+    game.playCard("p1", "give", { targetCardId: "hand-over", targetPlayerId: "p2" });
+
+    const rows = buildPlayLogs({
+      previousState: previous,
+      nextState: game.getState(),
+      actorPlayerId: "p1",
+      intent: { type: "play", cardId: "give", targetCardId: "hand-over", targetPlayerId: "p2" },
+      seqStart: 1,
+      actionId: "act-xyz",
+    });
+
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) {
+      expect(row.payload.actionId).toBe("act-xyz");
+    }
+  });
+
   it("禁止キーは payload に入らない（actorPlayerId / cardId のみ）", () => {
     const rows = playAndLog(base([card("last2", "red", 1)]), "last2");
     for (const row of rows) {
