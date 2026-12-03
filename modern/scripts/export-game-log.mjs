@@ -12,6 +12,7 @@
 
 import fs from "node:fs";
 import postgres from "postgres";
+import { buildGameLogLines, renderJsonl } from "./lib/game-log-format.mjs";
 
 function parseArgs(argv) {
   const args = { game: null, room: null, limit: 20, out: null };
@@ -34,10 +35,12 @@ if (!url) {
 }
 
 const sql = postgres(url, { ssl: "require", prepare: false, max: 1, connect_timeout: 10 });
-const lines = [];
+let gameRows = [];
 
+let uiRows = [];
+let uiError = null;
 try {
-  const rows = args.game
+  gameRows = args.game
     ? await sql`
         select e.id, e.room_id, e.game_id, e.type, e.payload, e.created_at
         from game_events e where e.game_id = ${args.game} order by e.id asc`
@@ -50,52 +53,29 @@ try {
           select e.id, e.room_id, e.game_id, e.type, e.payload, e.created_at
           from game_events e order by e.id desc limit ${args.limit}`;
 
-  for (const row of rows) {
-    lines.push({
-      source: "game",
-      at: new Date(row.created_at).toISOString(),
-      id: row.id,
-      roomId: row.room_id,
-      gameId: row.game_id,
-      type: row.type,
-      actionId: row.payload?.actionId ?? null,
-      payload: row.payload,
-    });
-  }
-
   // ボタン操作ログ（ui_events）があれば時刻順にマージする。
   // 未作成の環境（0007 未適用）ではスキップして game_events だけを出す。
-  try {
-    const uiRows = await sql`
-      select id, room_id, game_id, screen, control_id, action_id, payload, created_at
-      from ui_events where game_id = ${args.game} order by created_at asc`;
-    for (const row of uiRows) {
-      lines.push({
-        source: "ui",
-        at: new Date(row.created_at).toISOString(),
-        id: row.id,
-        roomId: row.room_id,
-        gameId: row.game_id,
-        screen: row.screen,
-        controlId: row.control_id,
-        actionId: row.action_id,
-        payload: row.payload,
-      });
+  if (args.game) {
+    try {
+      uiRows = await sql`
+        select id, room_id, game_id, screen, control_id, action_id, payload, created_at
+        from ui_events where game_id = ${args.game} order by created_at asc`;
+    } catch (error) {
+      uiError = String(error.message).slice(0, 80);
     }
-  } catch (error) {
-    console.error(`ui_events を読めませんでした（未作成なら無視してよい）: ${String(error.message).slice(0, 80)}`);
   }
-
-  lines.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-  const jsonl = lines.map((line) => JSON.stringify(line));
 } finally {
   await sql.end();
 }
 
-const body = jsonl.join("\n") + (jsonl.length ? "\n" : "");
+const { lines, uiError: renderError } = buildGameLogLines({ gameRows, uiRows, uiError });
+if (renderError) {
+  console.error(`ui_events を読めませんでした（未作成なら無視してよい）: ${renderError}`);
+}
+const body = renderJsonl(lines);
 if (args.out) {
   fs.writeFileSync(args.out, body);
-  console.error(`${jsonl.length} 行を ${args.out} に書き出しました`);
+  console.error(`${lines.length} 行を ${args.out} に書き出しました`);
 } else {
   process.stdout.write(body);
 }
