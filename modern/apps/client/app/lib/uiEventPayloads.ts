@@ -28,3 +28,17 @@ export function leaveRoomPhase(status: GameStatus | null | undefined): LeavePhas
 export function bgmTogglePayload(bgmOn: boolean): { enabled: boolean } {
   return { enabled: !bgmOn };
 }
+
+/**
+ * ルームコード参加は成功/失敗と理由を残す。
+ * 失敗理由はサーバーの日本語文言をそのまま入れる（クライアントで作り直さない）。
+ * 文言が空でも「失敗した」ことは落とさない（`unknown` を入れる）。
+ */
+export function joinByCodePayload(
+  ok: boolean,
+  reason?: string | null,
+): { ok: boolean; reason?: string } {
+  if (ok) return { ok: true };
+  const trimmed = reason?.trim();
+  return { ok: false, reason: trimmed && trimmed.length > 0 ? trimmed : "unknown" };
+}

@@ -44,6 +44,29 @@
 **除外**: スクロール・ホバー・ツールチップ表示（量が多く解析価値が低い）。
 文字入力の途中経過（ニックネーム欄は送信時のみ `player-setup` として記録）。
 
+### 2.1 payload の決めごと（段階2〜4）
+
+| control_id | screen | payload | game_id |
+|---|---|---|---|
+| `toggle-bgm` | lobby / room / game | `{ enabled: true \| false }` — **押した後**どちらへ倒したか | `null` |
+| `open-rules` / `close-rules` | game | なし | `null` |
+| `leave-room` | room | `{ phase: "waiting" }` | `null` |
+| `leave-room` | game | `{ phase: "in_game" \| "waiting" }`（`playing` のときだけ `in_game`） | その試合 |
+| `create-room` | lobby | なし | `null` |
+| `join-by-code` | lobby | `{ ok: true }` / `{ ok: false, reason: "..." }` | `null` |
+| `open-room` | lobby | `{ code: "XXXXXX" }` | `null` |
+| `start-game` | room | `{ playerCount: N }` | `null` |
+
+- **`join-by-code` はサーバー側で記録する。** 成功すると次の画面へ redirect するため、
+  クライアントは成否を観測できない。失敗理由（コード不一致・満員など）は
+  実ユーザーが最初に詰まる場所なので、`reason` に日本語文言をそのまま残す。
+  `action_id` はサーバーが発行する（突合先の `game_events` が無い操作なので問題ない）。
+- **BGM は「どちらへ倒したか」を残す。** 現在値だけだと「音が出ない」ときに、
+  自分でオフにしたのか最初から鳴っていないのかを区別できない。
+- **退出は対戦中か待機中かを残す。** `in_game` の退出は不戦勝など状態が動くため、
+  `game_events.player_left` / `game_finished` と同じ `action_id` を payload に載せる。
+
+
 ## 3. 送信（クライアント）
 
 - 生成: `crypto.randomUUID()` で `action_id`（押下時に即生成し、`<Form>` の hidden にも入れる）
@@ -103,11 +126,12 @@
 
 ### 掃除条件（id を覚えない）
 
+**ログ（`game_events` / `ui_events`）は削除しない**（2026-12-03 の決定）。
+掃除するのは部屋とプレイヤーだけで、ログは `session_id = 'e2e'` / `payload.e2e = true` の
+印で後から除外して読む。
+
 ```sql
--- 1) マーカーの行（player は SET NULL なので先に消す）
-delete from ui_events  where session_id = 'e2e' or payload->>'e2e' = 'true';
-delete from game_events where payload->>'e2e' = 'true';
--- 2) e2e-% が owner の部屋 → 3) e2e-% のプレイヤー
+-- 1) e2e-% が owner の部屋 → 2) e2e-% のプレイヤー
 delete from rooms r using players p where p.id = r.owner_player_id and p.display_name like 'e2e-%';
 delete from players where display_name like 'e2e-%';
 ```
@@ -133,7 +157,12 @@ matched / unmatched を出す。matched が 0 なら exit 1。
 |---|---|
 | 設計（本文書） | ✅ |
 | スキーマ `packages/db/schemas/ui_events.ts` | ✅ |
-| マイグレーション `0007` | ✅ 作成のみ（**未適用**） |
-| `POST /api/ui-events` | ⬜ 未実装（承認後） |
-| クライアントのバッファ・送信 | ⬜ 未実装（承認後） |
+| マイグレーション `0007` | ✅ 作成済み（**本番の適用状況はこの文書では断定しない**。読み取りで確認する） |
+| `POST /api/ui-events` | ✅ 実装済み（`app/routes/api.ui-events.tsx`） |
+| クライアントのバッファ・送信 | ✅ 実装済み（`app/lib/uiLog.ts`・pagehide で flush） |
+| 段階1（`select-card` / `select-target-card` / `select-target-player` / `cancel-selection`） | ✅ 配線済み |
+| 段階2（`toggle-bgm` / `open-rules` / `close-rules`） | ✅ 配線済み |
+| 段階3（`leave-room` + phase / action_id 突合） | ✅ 配線済み |
+| 段階4（`create-room` / `join-by-code` / `open-room` / `start-game`） | ✅ 配線済み |
+| E2E（`modern/e2e/tests/wiring.spec.ts`） | 🟡 spec 追加（ローカル DB が必要で**未実行**） |
 | エクスポートのマージ | ✅ 実装済み（`--game` で ui_events があればマージ） |

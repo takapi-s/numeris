@@ -330,6 +330,7 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
                   variant="primary"
                   className="w-full"
                   type="submit"
+                  onClick={() => logRoomUi("start-game", { playerCount: displayPlayers.length })}
                   disabled={!me.isOwner || displayPlayers.length < 2 || room.status !== "waiting"}
                 >
                   ゲーム開始

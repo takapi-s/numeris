@@ -1,8 +1,8 @@
 import { db } from "@packages/db/client.server";
-import { roomPlayers, rooms } from "@packages/db/schemas";
+import { roomPlayers, rooms, uiEvents } from "@packages/db/schemas";
 import { desc, inArray, ne } from "drizzle-orm";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Form, Link, data, href, redirect, useRevalidator } from "react-router";
+import { Form, Link, data, href, redirect, useNavigate, useRevalidator } from "react-router";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { BgmToggle } from "../components/audio/BgmToggle";
@@ -14,10 +14,13 @@ import { DeckRepository } from "../domain/repositories/DeckRepository";
 import { PlayerRepository } from "../domain/repositories/PlayerRepository";
 import { MAX_ROOM_PLAYERS, RoomRepository } from "../domain/repositories/RoomRepository";
 import { ROOM_CODE_LENGTH, isRoomCode, normalizeRoomCode } from "../domain/roomCode";
+import { uiLogger } from "../lib/uiLog";
+import { joinByCodePayload } from "../lib/uiEventPayloads";
 import { supabaseBrowser } from "../lib/supabase.client";
 import type { Route } from "./+types/index";
 
 type RoomSummary = {
+  id: number;
   publicId: string;
   code: string;
   status: "waiting" | "in_game" | "finished";
@@ -75,6 +78,7 @@ export async function loader(args: Route.LoaderArgs) {
 
   const summaries: RoomSummary[] = roomRows
     .map((r) => ({
+      id: r.id,
       publicId: String(r.publicId),
       code: String(r.code ?? r.publicId),
       status: r.status,
@@ -110,18 +114,46 @@ export async function action(args: Route.ActionArgs) {
   if (intent === "join_by_code") {
     // 入力は trim → 大文字化 → 空白除去してから形式を見る（貼り付け・自動補完対策）。
     const code = normalizeRoomCode(String(formData.get("code") ?? ""));
+    // 参加は成功（redirect）・失敗（400）で結果が分かれるので、**サーバー側**で
+    // 成否と理由を ui_events に残す（クライアントは遷移してしまい、成功を観測できない）。
+    // ログの失敗で参加そのものを落とさない（操作 > ログ）。
+    const isE2E = args.request.headers.get("x-e2e") === "1";
+    const actionId = globalThis.crypto?.randomUUID?.() ?? `srv-${Date.now()}`;
+    const logJoin = async (ok: boolean, reason: string | null, roomId: number | null) => {
+      try {
+        await dbClient.insert(uiEvents).values({
+          roomId,
+          gameId: null,
+          playerId: me.playerId,
+          sessionId: isE2E ? "e2e" : null,
+          screen: "lobby",
+          controlId: "join-by-code",
+          actionId,
+          payload: { ...joinByCodePayload(ok, reason), e2e: isE2E ? true : undefined },
+        });
+      } catch (error) {
+        console.error("Failed to record ui_event (join-by-code)", error);
+      }
+    };
+
     if (!isRoomCode(code)) {
-      return data({ joinError: "ルームコードは6文字で入力してください" }, { status: 400 });
+      const reason = "ルームコードは6文字で入力してください";
+      await logJoin(false, reason, null);
+      return data({ joinError: reason }, { status: 400 });
     }
 
     const room = await roomRepository.getRoomByIdentifier(code);
     if (!room) {
-      return data({ joinError: "そのコードのルームは見つかりません" }, { status: 400 });
+      const reason = "そのコードのルームは見つかりません";
+      await logJoin(false, reason, null);
+      return data({ joinError: reason }, { status: 400 });
     }
 
     const playerCount = await roomRepository.countRoomPlayers(room.id);
     if (playerCount >= MAX_ROOM_PLAYERS) {
-      return data({ joinError: "このルームは満員です" }, { status: 400 });
+      const reason = "このルームは満員です";
+      await logJoin(false, reason, room.id);
+      return data({ joinError: reason }, { status: 400 });
     }
 
     try {
@@ -129,11 +161,15 @@ export async function action(args: Route.ActionArgs) {
     } catch (error) {
       // 参加時のドメイン 400（満員など）は画面を壊さず、インラインで理由を出す。
       if (error instanceof Response && error.status === 400) {
-        return data({ joinError: await error.text() }, { status: 400 });
+        // Response の本文は 1 回しか読めない。ログと画面で同じ文言を使う。
+        const reason = await error.text();
+        await logJoin(false, reason, room.id);
+        return data({ joinError: reason }, { status: 400 });
       }
       throw error;
     }
 
+    await logJoin(true, null, room.id);
     throw redirect(href("/rooms/:roomID", { roomID: String(room.code ?? code) }));
   }
 
@@ -160,6 +196,22 @@ function formatRoomStatus(status: RoomSummary["status"]) {
 export default function IndexRoute({ loaderData, actionData }: Route.ComponentProps) {
   const { rooms: roomList, me } = loaderData;
   const revalidator = useRevalidator();
+  const navigate = useNavigate();
+
+  /** ロビーの操作ログ（試合にも部屋にも紐づかないものは room_id も null）。 */
+  const logLobbyUi = (
+    controlId: string,
+    options: { roomId?: number | null; payload?: Record<string, unknown> } = {},
+  ) => {
+    uiLogger().log({
+      screen: "lobby",
+      controlId,
+      actionId: uiLogger().newActionId(),
+      roomId: options.roomId ?? null,
+      gameId: null,
+      payload: options.payload ?? {},
+    });
+  };
 
   // ルームコード入力（小文字・空白は表示時点で落とし、常に大文字6文字に揃える）。
   const [joinCode, setJoinCode] = useState("");
@@ -298,6 +350,7 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
                 <input type="hidden" name="intent" value="create_room" />
                 <button
                   type="submit"
+                  onClick={() => logLobbyUi("create-room")}
                   className="inline-flex w-full items-center justify-center rounded-btn bg-table-accent px-4 py-2.5 text-sm font-semibold text-table-accent-ink shadow-[0_0_0_1px_rgba(255,255,255,0.15)_inset] transition hover:brightness-110 active:brightness-95"
                 >
                   新規ルームを作成
@@ -420,7 +473,12 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
                         ].join(" ")}
                         onClick={() => {
                           if (!canJoin) return;
-                          window.location.href = href("/rooms/:roomID", { roomID: room.code });
+                          // 一覧から部屋を開く操作。SPA 遷移にして、バッファ中のログを落とさない。
+                          logLobbyUi("open-room", {
+                            roomId: room.id,
+                            payload: { code: room.code },
+                          });
+                          navigate(href("/rooms/:roomID", { roomID: room.code }));
                         }}
                         disabled={!canJoin}
                       >
