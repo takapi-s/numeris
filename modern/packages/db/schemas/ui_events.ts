@@ -12,8 +12,9 @@ export const uiEvents = pgTable(
   "ui_events",
   {
     id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
-    roomId: integer("room_id").references(() => rooms.id, { onDelete: "cascade" }),
-    gameId: integer("game_id").references(() => games.id, { onDelete: "cascade" }),
+    // ログは消さない方針: 親が消えても行を残す（0008 で SET NULL に変更）。
+    roomId: integer("room_id").references(() => rooms.id, { onDelete: "set null" }),
+    gameId: integer("game_id").references(() => games.id, { onDelete: "set null" }),
     // players.id は uuid（rooms / games は integer）。room_players.player_id と同じ型に揃える。
     playerId: uuid("player_id").references(() => players.id, { onDelete: "set null" }),
     /** 端末ごとの識別子（Cookie とは別。個人情報を含めないランダム値）。 */

@@ -4,12 +4,10 @@
  *
  *   DATABASE_URL=postgresql://... node modern/e2e/cleanup.mjs
  *
- * 消す対象は「作った id」ではなく**条件**で特定する（id を覚える方式は漏れる）。
- *   1. ui_events / game_events の e2e マーカー（E2E は x-e2e ヘッダを送る）
- *   2. e2e-% のプレイヤーが owner の部屋
- *   3. e2e-% のプレイヤー
- * プレイヤーは ON DELETE SET NULL なので、プレイヤーを消しても ui_events は残る。
- * だから 1 を先に、マーカーで消す。
+ * **ログ（game_events / ui_events）は絶対に削除しない**（2026-12-03 の方針）。
+ * 消すのは部屋・プレイヤー・ゲームだけ。FK は ON DELETE SET NULL なので、
+ * 親を消してもログは残る（0008 で変更）。
+ * ログは payload.e2e = true / session_id = 'e2e' のマーカーで後から除外して読む。
  */
 import postgres from "postgres";
 
@@ -21,12 +19,7 @@ if (!url) {
 const sql = postgres(url, { ssl: "require", prepare: false, max: 1, connect_timeout: 10 });
 
 try {
-  const uiEvents = await sql`
-    delete from ui_events
-     where session_id = 'e2e' or payload->>'e2e' = 'true'
-    returning id`;
-  const gameEvents = await sql`
-    delete from game_events where payload->>'e2e' = 'true' returning id`;
+  // ログは消さない。部屋・プレイヤー・ゲームのみ削除する。
   const rooms = await sql`
     delete from rooms r using players p
      where p.id = r.owner_player_id and p.display_name like 'e2e-%'
@@ -40,9 +33,7 @@ try {
            (select count(*) from games) games,
            (select count(*) from game_events) game_events,
            (select count(*) from ui_events) ui_events`;
-  console.log(
-    `deleted ui_events=${uiEvents.length} game_events=${gameEvents.length} rooms=${rooms.length} players=${players.length}`,
-  );
+  console.log(`deleted rooms=${rooms.length} players=${players.length}（ログは残す）`);
   console.log(counts[0]);
 } finally {
   await sql.end();

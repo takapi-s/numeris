@@ -26,10 +26,9 @@ export const gameEvents = pgTable(
   "game_events",
   {
     id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
-    roomId: integer("room_id")
-      .notNull()
-      .references(() => rooms.id, { onDelete: "cascade", onUpdate: "cascade" }),
-    gameId: integer("game_id").references(() => games.id, { onDelete: "cascade", onUpdate: "cascade" }),
+    // ログは消さない方針: 親が消えても行を残すため SET NULL（0008）。
+    roomId: integer("room_id").references(() => rooms.id, { onDelete: "set null", onUpdate: "cascade" }),
+    gameId: integer("game_id").references(() => games.id, { onDelete: "set null", onUpdate: "cascade" }),
     type: gameEventTypeEnum("type").notNull(),
     payload: jsonb("payload").notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
