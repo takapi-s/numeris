@@ -15,6 +15,8 @@ import { RoomService } from "../../domain/RoomService";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
 import { RoomRepository } from "../../domain/repositories/RoomRepository";
 import { supabaseBrowser } from "../../lib/supabase.client";
+import { uiLogger } from "../../lib/uiLog";
+import { leaveRoomPhase } from "../../lib/uiEventPayloads";
 import type { Route } from "./+types/route";
 
 /** 5 席ぶんの固定スロット（key に index を使わない）。 */
@@ -182,6 +184,18 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
 
   const displayPlayers = players;
 
+  /** 待機室の操作ログ。試合前なので game_id は null。 */
+  const logRoomUi = (controlId: string, payload: Record<string, unknown> = {}) => {
+    uiLogger().log({
+      screen: "room",
+      controlId,
+      actionId: uiLogger().newActionId(),
+      roomId: room.id,
+      gameId: null,
+      payload,
+    });
+  };
+
   return (
     <PageShell>
       <header className="flex items-center justify-between gap-3">
@@ -324,7 +338,16 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
 
               <Form method="post" className="contents">
                 <input type="hidden" name="intent" value="leave_room" />
-                <Button variant="secondary" className="w-full" type="submit">
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  type="submit"
+                  onClick={() =>
+                    logRoomUi("leave-room", {
+                      phase: leaveRoomPhase(room.status === "in_game" ? "playing" : null),
+                    })
+                  }
+                >
                   退出
                 </Button>
               </Form>

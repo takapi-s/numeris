@@ -50,6 +50,7 @@ import { describeGameTable } from "../../game/domain/gameTableView";
 import { describeHand, playableHint } from "../../game/domain/handView";
 import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
 import { uiLogger } from "../../lib/uiLog";
+import { leaveRoomPhase } from "../../lib/uiEventPayloads";
 import { useAudioEngine } from "../../audio/AudioProvider";
 import { BgmToggle } from "../../components/audio/BgmToggle";
 import { useGameAudio } from "../../hooks/useGameAudio";
@@ -132,18 +133,19 @@ export async function action(args: Route.ActionArgs) {
   ).requirePlayer(args.request);
   const form = await args.request.formData();
   const intent = String(form.get("intent") ?? "");
+  const actionId = optionalFormValue(form.get("actionId")) ?? undefined;
 
   const gameService = new GameService(dbClient);
 
   // 退出: 対戦中の離脱は状態（不戦勝・手番送り）とイベントに残してからロビーへ戻す。
   // 確認ダイアログは画面側で出す（待機室の退出は確認なし）。
+  // action_id は game_events（player_left / game_finished）に載せ、ui_events と突合できるようにする。
   if (intent === "leave_room") {
-    await gameService.leaveGame(roomPublicId, me.playerId);
+    await gameService.leaveGame(roomPublicId, me.playerId, actionId);
     throw redirect("/");
   }
 
   try {
-    const actionId = optionalFormValue(form.get("actionId")) ?? undefined;
     const isE2E = args.request.headers.get("x-e2e") === "1";
     if (intent === "draw") {
       await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw", actionId, e2e: isE2E });
@@ -448,6 +450,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     setSelectedCardId(null);
     setTargetPlayerId(null);
     setTargetCardId(null);
+  };
+  /** 退出の操作ログ。対戦中か待機中かを残し、game_events と突合する action_id を用意する。 */
+  const startLeave = () => {
+    actionIdRef.current = uiLogger().newActionId();
+    logUi("leave-room", { phase: leaveRoomPhase(game?.state.status ?? null) });
+    return currentActionId();
   };
   const requirement = selected?.requirement ?? null;
   // giveCard は「相手 → カード」の2ステップ。それ以外の対象選択は1ステップ。
@@ -1175,7 +1183,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               onClick={() => {
                 // 対戦が終わっている／始まっていないときは確認しない（失うものが無い）。
                 if (!game || result.isOver) {
-                  submit({ intent: "leave_room" }, { method: "post" });
+                  submit({ intent: "leave_room", actionId: startLeave() }, { method: "post" });
                   return;
                 }
                 setConfirmLeave(true);
@@ -1985,7 +1993,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                   type="button"
                   onClick={() => {
                     setConfirmLeave(false);
-                    submit({ intent: "leave_room" }, { method: "post" });
+                    submit({ intent: "leave_room", actionId: startLeave() }, { method: "post" });
                   }}
                   data-testid="leave-confirm-ok"
                   className="h-[40px] rounded-btn bg-table-accent px-5 text-[13px] font-bold text-table-accent-ink hover:brightness-105"

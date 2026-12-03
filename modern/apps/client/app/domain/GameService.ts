@@ -67,6 +67,8 @@ export class GameService {
         winnerPlayerId: string | null;
         drawReason: string | null;
         reason: string | null;
+        /** 退出操作の action_id（ui_events と突合する）。 */
+        actionId?: string | null;
       };
       roomStatus: "waiting" | "finished";
       nextState: GameState;
@@ -452,7 +454,7 @@ export class GameService {
    * - 退出は `game_events.player_left` に残す。終了した場合は `game_finished` も記録する
    * - 参加行を削除し、0 人なら部屋を削除、ホストなら次の参加者へオーナーを移譲
    */
-  async leaveGame(roomPublicId: string, playerId: string): Promise<void> {
+  async leaveGame(roomPublicId: string, playerId: string, actionId?: string): Promise<void> {
     await this.dbClient.transaction(async (tx) => {
       const roomRows = await tx
         .select({ id: rooms.id, ownerPlayerId: rooms.ownerPlayerId })
@@ -480,7 +482,7 @@ export class GameService {
             roomId: room.id,
             gameId: game.id,
             type: "player_left",
-            payload: { playerId, displayName: leave.displayName, wasPlaying: true },
+            payload: { playerId, displayName: leave.displayName, wasPlaying: true, actionId: actionId ?? null },
           });
 
           // 退出による不戦勝も、通常の上がりと同じく 1 回だけ成績へ加算する。
@@ -489,7 +491,7 @@ export class GameService {
             await this.recordFinish(tx, {
               roomId: room.id,
               gameId: game.id,
-              payload: finish.payload,
+              payload: { ...finish.payload, actionId: actionId ?? null },
               roomStatus: finish.roomStatus,
               nextState: leave.state,
             });
@@ -500,7 +502,7 @@ export class GameService {
             roomId: room.id,
             gameId: game.id,
             type: "player_left",
-            payload: { playerId, wasPlaying: false },
+            payload: { playerId, wasPlaying: false, actionId: actionId ?? null },
           });
         }
       }
