@@ -47,6 +47,7 @@ function normalizeState(state: GameState): GameState {
   legacyState.lastPassed ??= null;
   legacyState.finishReason ??= null;
   legacyState.lastAbilityEvents ??= null;
+  legacyState.lastPlay ??= null;
   return legacyState;
 }
 
@@ -156,8 +157,9 @@ export class Game {
     if (!this.isPlayableCard(card)) throw new Error("Cannot play this card");
     const ability = card.abilityName ? (this.abilitiesByName.get(card.abilityName) ?? null) : null;
 
+    const handCountBefore = hand.length;
     hand.splice(idx, 1);
-    // 「最後の 1 枚を出した」か。効果で手札が 0 枚になっても上がりではない。
+    // 「最後の 1 枚を出した」か（＝出した直後に 0 枚）。
     const playedLastCard = hand.length === 0;
     this.state.discardPile.unshift(card);
 
@@ -178,6 +180,13 @@ export class Game {
 
     // copy のスキップ理由などを UI / ログへ渡せるように残す。
     this.state.lastAbilityEvents = control.abilityEvents ?? [];
+    this.state.lastPlay = {
+      actorPlayerId,
+      cardId: card.id,
+      playedLastCard,
+      handCountBefore,
+      handCountAfterPlay: hand.length,
+    };
     this.markProgress();
     // 0 枚になったら勝ち（出して・渡して・捨てて のいずれでも）。
     // hands にキーが無い人は対象外（欠損を 0 枚と見なさない）。

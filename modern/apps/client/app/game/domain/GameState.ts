@@ -47,4 +47,12 @@ export type GameState = {
   finishReason?: "player_left" | null;
   /** 直近のプレイで解決したアビリティ（copy のスキップ理由を含む。ログ・UI 用）。 */
   lastAbilityEvents?: AbilityLogEvent[] | null;
+  /** 直近のプレイの要約（ログの seq / 勝敗理由の再現用）。 */
+  lastPlay?: {
+    actorPlayerId: string;
+    cardId: string;
+    playedLastCard: boolean;
+    handCountBefore: number;
+    handCountAfterPlay: number;
+  } | null;
 };

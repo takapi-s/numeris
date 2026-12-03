@@ -11,6 +11,7 @@ import {
   snapshotForFinish,
 } from "../game/domain/gameFinish";
 import { applyPlayerLeave } from "../game/domain/playerLeave";
+import { MAX_EVENTS_PER_GAME, buildPlayLogs } from "../game/domain/playLogs";
 import type { Route } from "../routes/game.$roomID/+types/route";
 import { toIntentResponse } from "./intentErrors";
 import { AbilityRepository } from "./repositories/AbilityRepository";
@@ -315,36 +316,14 @@ export class GameService {
       try {
         if (intent.type === "draw") {
           game.draw(actorPlayerId, 1);
-          await tx.insert(gameEvents).values({
-            roomId: room.id,
-            gameId: row.id,
-            type: "card_drawn",
-            payload: { actorPlayerId },
-          });
         } else if (intent.type === "pass") {
           game.pass(actorPlayerId);
-          await tx.insert(gameEvents).values({
-            roomId: room.id,
-            gameId: row.id,
-            type: "turn_passed",
-            payload: { actorPlayerId },
-          });
         } else {
           game.playCard(actorPlayerId, intent.cardId, {
             targetCardId: intent.targetCardId,
             targetPlayerId: intent.targetPlayerId,
           });
-          await tx.insert(gameEvents).values({
-            roomId: room.id,
-            gameId: row.id,
-            type: "card_played",
-            payload: {
-              actorPlayerId,
-              cardId: intent.cardId,
-              targetCardId: intent.targetCardId,
-              targetPlayerId: intent.targetPlayerId,
-            },
-          });
+
         }
       } catch (error) {
         // ルール違反は 500 ではなく 400 で返し、画面に理由を出せるようにする。
@@ -353,6 +332,42 @@ export class GameService {
 
       const nextState = game.getState();
       await tx.update(games).set({ state: nextState }).where(eq(games.id, row.id));
+
+      // 行動ログ（同一トランザクション）。seq は試合内の連番で、既存最大 + 1 から振る。
+      const logStats = await tx
+        .select({
+          maxSeq: sql<number>`coalesce(max((payload->>'seq')::int), 0)`,
+          total: sql<number>`count(*)`,
+        })
+        .from(gameEvents)
+        .where(eq(gameEvents.gameId, row.id));
+      const usedRows = Number(logStats[0]?.total ?? 0);
+      const logRows = buildPlayLogs({
+        previousState,
+        nextState,
+        actorPlayerId,
+        intent:
+          intent.type === "play"
+            ? {
+                type: "play",
+                cardId: intent.cardId,
+                targetCardId: intent.targetCardId ?? null,
+                targetPlayerId: intent.targetPlayerId ?? null,
+              }
+            : { type: intent.type },
+        seqStart: Number(logStats[0]?.maxSeq ?? 0) + 1,
+        remaining: Math.max(0, MAX_EVENTS_PER_GAME - usedRows),
+      });
+      if (logRows.length > 0) {
+        await tx.insert(gameEvents).values(
+          logRows.map((log) => ({
+            roomId: room.id,
+            gameId: row.id,
+            type: log.type,
+            payload: log.payload,
+          })),
+        );
+      }
 
       // 終了確定（勝者 or 引き分け）はルーム状態とイベントに残す。以前は games.state だけが更新され、
       // ルーム一覧もイベント欄も終了を反映していなかった。

@@ -246,6 +246,22 @@ export function applyEffect(state: GameState, effect: AbilityEffect, ctx: Abilit
  * カードを出したときの効果をまとめて適用し、ターン進行の制御値を返す。
  * skipNext / extraTurn は状態を直接いじらず、呼び出し側（Game.playCard）が解釈する。
  */
+/** 盤面を変える効果（ログに残す）。skipNext / extraTurn は制御フラグなので除く。 */
+const RECORDABLE_EFFECTS = new Set<string>([
+  "reverseTurnOrder",
+  "draw",
+  "chainSameNumber",
+  "refreshOwnHand",
+  "discardThenDraw",
+  "perfectMatch",
+  "drawIfFewCards",
+  "passAllHandsToNext",
+  "tradeWithNext",
+  "discardOwnCard",
+  "giveCardToTarget",
+  "transformOwnCardAbility",
+]);
+
 export function applyOnPlay(
   state: GameState,
   ability: AbilityDefinition | null,
@@ -253,7 +269,31 @@ export function applyOnPlay(
 ): PlayControl {
   const control: PlayControl = createPlayControl();
   const effects = ability?.onPlayEffects ?? [];
-  for (const effect of effects) applyOnPlayEffect(state, effect, ctx, control);
+  for (const effect of effects) {
+    // copy は内部で自分の記録を積む（入れ子やスキップ理由を持つ）。
+    if (effect.type === "copyPreviousOnPlay") {
+      applyOnPlayEffect(state, effect, ctx, control);
+      continue;
+    }
+    try {
+      applyOnPlayEffect(state, effect, ctx, control);
+      if (RECORDABLE_EFFECTS.has(effect.type)) {
+        control.abilityEvents.push({
+          via: "direct",
+          sourceCardId: null,
+          sourceAbility: ability?.name ?? null,
+          effectType: effect.type,
+          actorPlayerId: ctx.actorPlayerId,
+          targetCardId: ctx.targetCardId ?? null,
+          targetPlayerId: ctx.targetPlayerId ?? null,
+          skippedReason: null,
+        });
+      }
+    } catch (error) {
+      // ルール違反は従来どおり呼び出し側（400 変換）へ投げる。
+      throw error;
+    }
+  }
   return control;
 }
 
