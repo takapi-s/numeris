@@ -127,6 +127,17 @@ export function createUiLogger(options: UiLoggerOptions = {}): UiLogger {
 /** アプリ全体で 1 つだけ使う（Next.js 風のシングルトン）。 */
 let shared: UiLogger | null = null;
 export function uiLogger(): UiLogger {
-  if (!shared) shared = createUiLogger();
+  if (!shared) {
+    shared = createUiLogger();
+    // 画面を離れる瞬間（タブを閉じる・別 URL へ）に残りを送る。
+    // keepalive で送るので、遷移が先に進んでもリクエストは残る。
+    if (typeof window !== "undefined") {
+      const flush = () => void shared?.flush("pagehide");
+      window.addEventListener("pagehide", flush);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "hidden") flush();
+      });
+    }
+  }
   return shared;
 }

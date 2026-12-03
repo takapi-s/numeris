@@ -228,13 +228,17 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     if (!actionIdRef.current) actionIdRef.current = uiLogger().newActionId();
     return actionIdRef.current;
   };
-  const logUi = (controlId: string, payload: Record<string, unknown> = {}) => {
+  const logUi = (
+    controlId: string,
+    payload: Record<string, unknown> = {},
+    gameId: number | null = game?.id ?? null,
+  ) => {
     uiLogger().log({
       screen: "game",
       controlId,
       actionId: currentActionId(),
       roomId: room.id,
-      gameId: game?.id ?? null,
+      gameId,
       payload,
     });
   };
@@ -1153,10 +1157,15 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </Pill>
           </div>
           <div className="flex items-center gap-2">
-            <BgmToggle />
+            <BgmToggle screen="game" roomId={room.id} />
             <button
               type="button"
-              onClick={() => setShowRules((v) => !v)}
+              onClick={() => {
+                const next = !showRules;
+                setShowRules(next);
+                // ルールパネルは試合に紐づかない UI なので game_id は null。
+                logUi(next ? "open-rules" : "close-rules", {}, null);
+              }}
               className="h-[38px] w-[84px] rounded-btn border border-table-border text-[13px] font-medium text-table-ink hover:bg-table-pill"
             >
               ルール
@@ -1894,7 +1903,10 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               </ul>
               <button
                 type="button"
-                onClick={() => setShowRules(false)}
+                onClick={() => {
+                  setShowRules(false);
+                  logUi("close-rules", {}, null);
+                }}
                 className="mt-4 h-9 rounded-btn border border-table-border px-3 text-[13px] text-table-ink"
               >
                 閉じる

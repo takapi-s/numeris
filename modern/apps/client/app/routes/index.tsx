@@ -260,7 +260,7 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
         </div>
 
         <nav className="flex items-center gap-2">
-          <BgmToggle />
+          <BgmToggle screen="lobby" />
           <Link
             to={href("/player/setup")}
             className="inline-flex items-center justify-center rounded-btn bg-table-pill px-3 py-2 text-sm font-medium text-table-ink border border-table-border backdrop-blur transition hover:bg-table-surface"
