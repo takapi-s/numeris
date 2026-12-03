@@ -1,6 +1,7 @@
 import { db } from "@packages/db/client.server";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Form, data, href, redirect, useNavigation, useRevalidator, useSubmit } from "react-router";
+import { useAudioEngine } from "../../audio/AudioProvider";
 import type { AudioCue, AudioCueID, GameAudioSnapshot } from "../../audio/audioCue";
 import {
   AUDIO_DEFAULTS,
@@ -8,6 +9,7 @@ import {
   loadAudioSettings,
   saveAudioSettings,
 } from "../../audio/audioSettings";
+import { BgmToggle } from "../../components/audio/BgmToggle";
 import { CardFlight, type FlightSpec } from "../../components/game/CardFlight";
 import { GameTableSkeleton } from "../../components/game/GameTableSkeleton";
 import { OpponentSeat } from "../../components/game/OpponentSeat";
@@ -47,14 +49,16 @@ import {
 } from "../../game/domain/drawFlights";
 import { describeGameResult } from "../../game/domain/gameResult";
 import { describeGameTable } from "../../game/domain/gameTableView";
-import { describeHand, playableHint } from "../../game/domain/handView";
-import { escapeSelection, releaseStaleSelection } from "../../game/domain/selection";
-import { uiLogger } from "../../lib/uiLog";
-import { leaveRoomPhase } from "../../lib/uiEventPayloads";
-import { useAudioEngine } from "../../audio/AudioProvider";
-import { BgmToggle } from "../../components/audio/BgmToggle";
+import { cardFaceLabel, colorLabel, describeHand, handHintLine } from "../../game/domain/handView";
+import {
+  NO_PENDING_SELECTION,
+  escapeSelection,
+  releaseStaleSelection,
+} from "../../game/domain/selection";
 import { useGameAudio } from "../../hooks/useGameAudio";
 import { supabaseBrowser } from "../../lib/supabase.client";
+import { leaveRoomPhase } from "../../lib/uiEventPayloads";
+import { uiLogger } from "../../lib/uiLog";
 import type { Route } from "./+types/route";
 
 declare global {
@@ -148,11 +152,19 @@ export async function action(args: Route.ActionArgs) {
   try {
     const isE2E = args.request.headers.get("x-e2e") === "1";
     if (intent === "draw") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "draw", actionId, e2e: isE2E });
+      await gameService.applyIntent(roomPublicId, me.playerId, {
+        type: "draw",
+        actionId,
+        e2e: isE2E,
+      });
       return null;
     }
     if (intent === "pass") {
-      await gameService.applyIntent(roomPublicId, me.playerId, { type: "pass", actionId, e2e: isE2E });
+      await gameService.applyIntent(roomPublicId, me.playerId, {
+        type: "pass",
+        actionId,
+        e2e: isE2E,
+      });
       return null;
     }
     if (intent === "play") {
@@ -1029,6 +1041,16 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     targetCardId,
   ]);
 
+  // 手番が自分でなくなった／対戦が終わったら、対象選択の待ち状態をその場で捨てる。
+  // releaseStaleSelection は loader 更新時にしか走らないため、Realtime の反映を待たずに解除する。
+  useEffect(() => {
+    if (table.isViewerTurn && !result.isOver) return;
+    if (!selectedCardId && !targetPlayerId && !targetCardId) return;
+    setSelectedCardId(NO_PENDING_SELECTION.selectedCardId);
+    setTargetPlayerId(NO_PENDING_SELECTION.targetPlayerId);
+    setTargetCardId(NO_PENDING_SELECTION.targetCardId);
+  }, [table.isViewerTurn, result.isOver, selectedCardId, targetPlayerId, targetCardId]);
+
   // 退出通知: 状態に載っている「直近の退出者」が変わったときだけ出す（見ている本人は除く）。
   useEffect(() => {
     const left = state?.lastLeft ?? null;
@@ -1138,8 +1160,17 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     if (deckEmpty) {
       return "山札を切り直します（捨て札を全部シャッフルして新しい山札にします）。";
     }
-    return "あなたの手番です。手札からカードを選んで出してください。";
+    // 通常の自分の手番は手札の直上（hintLine）にまとめて出すので、ここでは繰り返さない。
+    return null;
   })();
+
+  // 手札の直上の案内。相手の手番・終了後は null（案内もステップ行も出さない）。
+  const hintLine = handHintLine({
+    isViewerTurn: table.isViewerTurn,
+    isOver: result.isOver,
+    top: discardTopView,
+    selectedCard: selected?.card ?? null,
+  });
 
   return (
     <div className="flex h-dvh w-full items-center justify-center overflow-hidden bg-table-bg text-table-ink">
@@ -1448,9 +1479,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               className="absolute z-20 text-center text-[12px] font-medium text-table-ink"
               style={{ left: 636, top: 365, width: 142 }}
             >
-              {discardTopView
-                ? `${discardTopView.color} ${discardTopView.number}`
-                : "場のカード（なし）"}
+              {discardTopView ? cardFaceLabel(discardTopView) : "場のカード（なし）"}
             </div>
 
             <div
@@ -1464,7 +1493,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 color: "var(--color-table-accent)",
               }}
             >
-              いまの色：{discardTopView?.color ?? "なし"}
+              いまの色：
+              {discardTopView ? colorLabel(discardTopView.color) : "なし"}
             </div>
 
             {!everLoaded && navigation.state !== "idle" ? <GameTableSkeleton /> : null}
@@ -1481,22 +1511,24 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             ) : null}
 
             {/* ガイド行（状態メッセージの唯一の場所） */}
-            <p
-              className="absolute z-20 text-center text-[15px] font-medium text-table-ink"
-              style={{ left: 500, top: 476, width: 520 }}
-              data-testid="guide"
-            >
-              {guideMessage}
-            </p>
+            {guideMessage ? (
+              <p
+                className="absolute z-20 text-center text-[15px] font-medium text-table-ink"
+                style={{ left: 500, top: 476, width: 520 }}
+                data-testid="guide"
+              >
+                {guideMessage}
+              </p>
+            ) : null}
           </div>
 
-          {/* 手札の上に「何を出せるか」を常時出す。対象選択のステップ中は同じ場所に操作を出す。 */}
+          {/* 手札の直上。手番と出せる条件を1行にまとめ、対象選択中は同じ場所に操作を出す。 */}
           <div
             className="mt-1 flex h-[22px] items-center"
             style={{ paddingLeft: 258 }}
             data-testid="hint-row"
+            data-viewer-turn={table.isViewerTurn ? "true" : undefined}
           >
-            {/* 手札の上に「何を出せるか」を常時出す。対象選択のステップ中は同じ場所に操作を出す。 */}
             {stepLabel && result.canAct && table.isViewerTurn ? (
               <div className="flex items-center gap-2" data-testid="target-step">
                 <span className="inline-flex h-[22px] w-[96px] items-center justify-center rounded-btn border border-table-accent text-[10px] font-bold text-table-accent">
@@ -1529,19 +1561,14 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                   キャンセル
                 </button>
               </div>
-            ) : (
+            ) : hintLine ? (
               <div className="flex items-center gap-2" data-testid="playable-hint">
-                <span className="inline-flex h-[20px] items-center rounded-chip bg-table-pill px-2 text-[10px] font-bold text-table-accent">
-                  出せるカード
-                </span>
-                <span className="text-[13px] font-medium text-table-ink">
-                  {playableHint(discardTopView)}
-                </span>
+                <span className="text-[13px] font-bold text-table-ink">{hintLine}</span>
                 <span className="text-[11px] text-table-ink-muted">
-                  （手札の出せる札 {playableCount}枚）
+                  （出せる札 {playableCount}枚）
                 </span>
               </div>
-            )}
+            ) : null}
           </div>
 
           {/* 手札パネル 1344×224 */}
@@ -1707,6 +1734,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                         h.playable ? abilityDescription(h.card.abilityName) : (h.reason ?? null)
                       }
                       selected={lifted || targetCardId === h.card.id}
+                      playableBadge={h.playable && result.canAct && !dealing}
                       disabled={
                         !result.canAct || (needsCard ? h.card.id === selectedCardId : !h.playable)
                       }
@@ -1742,42 +1770,42 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               })}
             </div>
 
-            {/* 主CTA 238×56（2段操作: 選ぶ → 出す）。選択中は手札の近く（選んだカードの真下）へ移す。 */}
-            <Form
-              method="post"
-              className="absolute z-20"
-              style={{ left: ctaLeft, top: ctaTop }}
-              data-testid="play-form"
-              data-cta-position={selectedIndex >= 0 ? "hand" : "panel"}
-              onSubmit={() => {
-                if (!readyToPlay || !selected) return;
-                // 送信と同時に手札から消す（飛び立ちと同時に末尾が詰まる）。
-                setOptimistic({ removedId: selected.card.id, top: selected.card });
-                startPlayFlight(selected.card, selected.card.id);
-              }}
-            >
-              <input type="hidden" name="intent" value="play" />
-              <input type="hidden" name="cardId" value={selectedCardId ?? ""} />
-              <input type="hidden" name="targetCardId" value={targetCardId ?? ""} />
-              <input type="hidden" name="targetPlayerId" value={targetPlayerId ?? ""} />
-              <button
-                type="submit"
-                disabled={!readyToPlay}
-                data-testid="play-button"
-                className={[
-                  ctaHeightClass,
-                  "w-[238px] rounded-cta bg-table-accent text-[15px] font-bold text-table-accent-ink hover:brightness-105 disabled:cursor-not-allowed disabled:bg-table-sunken disabled:text-table-ink-muted",
-                ].join(" ")}
+            {/* 主CTA 238×56（カードを選んだときだけ出す）。選択中は手札の近く（選んだカードの真下）へ移す。 */}
+            {selected ? (
+              <Form
+                method="post"
+                className="absolute z-20"
+                style={{ left: ctaLeft, top: ctaTop }}
+                data-testid="play-form"
+                data-cta-position={selectedIndex >= 0 ? "hand" : "panel"}
+                onSubmit={() => {
+                  if (!readyToPlay) return;
+                  // 送信と同時に手札から消す（飛び立ちと同時に末尾が詰まる）。
+                  setOptimistic({ removedId: selected.card.id, top: selected.card });
+                  startPlayFlight(selected.card, selected.card.id);
+                }}
               >
-                {selected
-                  ? needsPlayer
+                <input type="hidden" name="intent" value="play" />
+                <input type="hidden" name="cardId" value={selectedCardId ?? ""} />
+                <input type="hidden" name="targetCardId" value={targetCardId ?? ""} />
+                <input type="hidden" name="targetPlayerId" value={targetPlayerId ?? ""} />
+                <button
+                  type="submit"
+                  disabled={!readyToPlay}
+                  data-testid="play-button"
+                  className={[
+                    ctaHeightClass,
+                    "w-[238px] rounded-cta bg-table-accent text-[15px] font-bold text-table-accent-ink hover:brightness-105 disabled:cursor-not-allowed disabled:bg-table-sunken disabled:text-table-ink-muted",
+                  ].join(" ")}
+                >
+                  {needsPlayer
                     ? "相手を選んでください"
                     : needsCard && !targetCardId
                       ? "対象を選んでください"
-                      : "カードを出す"
-                  : "カードを選ぶ"}
-              </button>
-            </Form>
+                      : "カードを出す"}
+                </button>
+              </Form>
+            ) : null}
 
             <Form
               method="post"

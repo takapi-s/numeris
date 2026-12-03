@@ -39,9 +39,10 @@ function requirementOf(
 ): HandCardRequirement {
   const own = ability?.onPlayEffects ?? [];
   // copy は「コピー元の効果」を実行するので、対象選択もコピー元に合わせる。
-  const effects = own.some((e) => e.type === "copyPreviousOnPlay") && copiedAbility
-    ? (copiedAbility.onPlayEffects ?? [])
-    : own;
+  const effects =
+    own.some((e) => e.type === "copyPreviousOnPlay") && copiedAbility
+      ? (copiedAbility.onPlayEffects ?? [])
+      : own;
   if (effects.some((e) => e.type === "giveCardToTarget")) return "playerThenCard";
   if (effects.some((e) => e.type === "discardOwnCard" || e.type === "transformOwnCardAbility")) {
     return "card";
@@ -68,6 +69,38 @@ export function colorLabel(color: string): string {
 export function playableHint(top: GameCard | null): string {
   if (!top) return "場にカードがありません。どのカードでも出せます";
   return `${colorLabel(top.color)}、または${top.number}を出せます`;
+}
+
+/** 場札・手札の読み上げ用の表記（例: 「青 4」）。色は必ず日本語名で出す。 */
+export function cardFaceLabel(card: GameCard): string {
+  return `${colorLabel(card.color)} ${card.number}`;
+}
+
+/** 場に合わせられる条件だけを取り出した短い形（例: 「青か4」「どのカードでも」）。 */
+export function playableCondition(top: GameCard | null): string {
+  if (!top) return "どのカードでも";
+  return `${colorLabel(top.color)}か${top.number}`;
+}
+
+/** 手札の直上に出す案内。手番と条件を1行にまとめる。 */
+export function turnGuide(top: GameCard | null): string {
+  if (!top) return "あなたの手番｜どのカードでも出せます";
+  return `あなたの手番｜${playableCondition(top)}を出せます`;
+}
+
+/**
+ * 手札の直上の行に出す文言。自分の手番でない・対戦終了後は出さない（null）。
+ * カード選択中は「何を選んだか」に切り替える。
+ */
+export function handHintLine(args: {
+  isViewerTurn: boolean;
+  isOver: boolean;
+  top: GameCard | null;
+  selectedCard: GameCard | null;
+}): string | null {
+  if (args.isOver || !args.isViewerTurn) return null;
+  if (args.selectedCard) return `選んだカード：${cardFaceLabel(args.selectedCard)}（Esc で解除）`;
+  return turnGuide(args.top);
 }
 
 /** 出せない理由。押す前・フォーカス時に見せる用（サーバーの 400 文言とは別）。 */

@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { AbilityDefinition } from "../abilities/AbilityTypes";
 import type { GameCard, GameState } from "./GameState";
-import { describeHand, isCardPlayable, playableHint } from "./handView";
+import {
+  cardFaceLabel,
+  colorLabel,
+  describeHand,
+  handHintLine,
+  isCardPlayable,
+  playableCondition,
+  playableHint,
+  turnGuide,
+} from "./handView";
 
 function card(
   id: string,
@@ -125,5 +134,65 @@ describe("playableHint", () => {
 
   it("場が空なら何でも出せると案内する", () => {
     expect(playableHint(null)).toBe("場にカードがありません。どのカードでも出せます");
+  });
+});
+
+describe("colorLabel", () => {
+  it("色コードを日本語名にする（赤・緑・青）", () => {
+    expect(colorLabel("red")).toBe("赤");
+    expect(colorLabel("green")).toBe("緑");
+    expect(colorLabel("blue")).toBe("青");
+    expect(colorLabel("yellow")).toBe("黄");
+  });
+
+  it("未知の色コードはそのまま返す（表示が消えない）", () => {
+    expect(colorLabel("purple")).toBe("purple");
+  });
+});
+
+describe("cardFaceLabel", () => {
+  it("色名と数字を並べた表記にする", () => {
+    expect(cardFaceLabel(card("a", "blue", 4))).toBe("青 4");
+    expect(cardFaceLabel(card("b", "green", 0))).toBe("緑 0");
+  });
+});
+
+describe("playableCondition / turnGuide", () => {
+  it("場の色か数字を条件として並べる", () => {
+    expect(playableCondition(card("top", "blue", 4))).toBe("青か4");
+    expect(turnGuide(card("top", "blue", 4))).toBe("あなたの手番｜青か4を出せます");
+  });
+
+  it("場が無いときはどのカードでも出せると案内する", () => {
+    expect(playableCondition(null)).toBe("どのカードでも");
+    expect(turnGuide(null)).toBe("あなたの手番｜どのカードでも出せます");
+  });
+});
+
+describe("handHintLine", () => {
+  const top = card("top", "blue", 4);
+
+  it("自分の手番では手番と条件をまとめて出す", () => {
+    expect(handHintLine({ isViewerTurn: true, isOver: false, top, selectedCard: null })).toBe(
+      "あなたの手番｜青か4を出せます",
+    );
+  });
+
+  it("相手の手番・対戦終了後は何も出さない", () => {
+    expect(
+      handHintLine({ isViewerTurn: false, isOver: false, top, selectedCard: null }),
+    ).toBeNull();
+    expect(handHintLine({ isViewerTurn: true, isOver: true, top, selectedCard: null })).toBeNull();
+  });
+
+  it("カード選択中は選んだカードを示す", () => {
+    expect(
+      handHintLine({
+        isViewerTurn: true,
+        isOver: false,
+        top,
+        selectedCard: card("sel", "blue", 9),
+      }),
+    ).toBe("選んだカード：青 9（Esc で解除）");
   });
 });

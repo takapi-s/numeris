@@ -23,12 +23,16 @@ test("カードを選ぶ → Escape でキャンセルできる", async ({ brows
     // 出せる札を1枚選ぶ（選択中は CTA のラベルが「カードを出す」になる）
     const playable = a.locator('[data-card-playable="true"]').first();
     test.skip((await playable.count()) === 0, "出せる札が無い手札だった");
+    // 未選択では操作ボタンを出さない（案内文だけ）
+    await expect(a.locator('[data-testid="play-form"]')).toHaveCount(0);
+    await expect(a.locator('[data-testid="playable-hint"]')).toContainText("あなたの手番");
     await playable.click();
     await expect(a.locator('button:has-text("カードを出す")')).toHaveCount(1);
 
-    // Escape でキャンセル → CTA が元に戻る
+    // Escape でキャンセル → 操作ボタンが消えて案内文に戻る
     await a.keyboard.press("Escape");
-    await expect(a.locator('button:has-text("カードを選ぶ")')).toHaveCount(1);
+    await expect(a.locator('[data-testid="play-form"]')).toHaveCount(0);
+    await expect(a.locator('[data-testid="playable-hint"]')).toContainText("あなたの手番");
   } finally {
     await ctxA.close();
     await ctxB.close();

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { GameCard } from "../../game/domain/GameState";
+import { colorLabel } from "../../game/domain/handView";
 
 const COLOR_VAR: Record<string, string> = {
   red: "var(--color-card-red)",
@@ -21,10 +22,14 @@ type CardGeometry = {
   inner: string;
   /** 左上の角数字。 */
   cornerTop: { size: number; left: number; top: number };
+  /** 数字の隣に置く色名（赤／緑／青）。数字より小さくして同じ行に並べる。 */
+  colorTag: { size: number; gap: number };
   /** 挿絵（面基準の座標）。top は効果名と干渉しない固定値。 */
   illust: { size: number; left: number; top: number };
   /** 効果名。 */
   ability: { size: number; left: number; bottom: number; maxWidth: number };
+  /** 出せる札に付けるバッジの文字サイズ。 */
+  badge: { size: number };
 };
 
 /**
@@ -41,8 +46,10 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "11px",
     inner: "7px",
     cornerTop: { size: 18, left: 9, top: 3 },
+    colorTag: { size: 11, gap: 3 },
     illust: { size: 64, left: 14, top: 37 },
     ability: { size: 12, left: 8, bottom: 6, maxWidth: 76 },
+    badge: { size: 9 },
   },
   discard: {
     width: 92,
@@ -51,8 +58,10 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 15, left: 8, top: 3 },
+    colorTag: { size: 10, gap: 3 },
     illust: { size: 57, left: 12, top: 34 },
     ability: { size: 11, left: 7, bottom: 5, maxWidth: 68 },
+    badge: { size: 8 },
   },
   preview: {
     width: 62,
@@ -61,8 +70,10 @@ const SIZES: Record<PlayingCardSize, CardGeometry> = {
     outer: "10px",
     inner: "7px",
     cornerTop: { size: 11, left: 6, top: 2 },
+    colorTag: { size: 8, gap: 2 },
     illust: { size: 39, left: 9, top: 23 },
     ability: { size: 8, left: 5, bottom: 3, maxWidth: 46 },
+    badge: { size: 7 },
   },
 };
 
@@ -77,6 +88,7 @@ export function PlayingCard({
   description = null,
   selected = false,
   disabled = false,
+  playableBadge = false,
   onClick,
   onDoubleClick,
   className = "",
@@ -89,6 +101,8 @@ export function PlayingCard({
   description?: string | null;
   selected?: boolean;
   disabled?: boolean;
+  /** 出せる札に「✓ 出せる」を出す（手札だけ）。 */
+  playableBadge?: boolean;
   onClick?: () => void;
   onDoubleClick?: () => void;
   className?: string;
@@ -116,6 +130,8 @@ export function PlayingCard({
           ? { onDoubleClick }
           : {})}
       data-testid={testId}
+      data-playable={playableBadge ? "true" : undefined}
+      data-card-playable={playableBadge ? "true" : undefined}
       aria-pressed={interactive ? selected : undefined}
       aria-disabled={interactive && disabled ? true : undefined}
       aria-describedby={description ? tipId : undefined}
@@ -128,8 +144,10 @@ export function PlayingCard({
         "group relative block shrink-0 text-left transition",
         className,
         "focus-visible:outline-[3px] focus-visible:outline-table-accent focus-visible:outline-offset-2",
+        // 出せない札も文字の明度は落とさない（地色と文字のコントラストを保つ）。
+        // 区別は「出せる札の ✓ 表示とアクセント枠」で付ける。
         interactive && !disabled ? "cursor-pointer hover:brightness-105" : "",
-        disabled ? "cursor-not-allowed opacity-60" : "",
+        interactive && disabled ? "cursor-not-allowed" : "",
       ].join(" ")}
       style={{ width: s.width, height: s.height }}
     >
@@ -144,12 +162,27 @@ export function PlayingCard({
           className="relative h-full w-full overflow-hidden"
           style={{ background: face, borderRadius: s.inner }}
         >
+          {/* 数字の隣に色名を固定表示する（色だけで判別させない）。 */}
           <span
-            className="absolute font-bold leading-none text-table-ink"
-            style={{ left: s.cornerTop.left, top: s.cornerTop.top, fontSize: s.cornerTop.size }}
+            className="absolute flex items-baseline font-bold leading-none text-table-ink"
+            style={{ left: s.cornerTop.left, top: s.cornerTop.top, gap: s.colorTag.gap }}
           >
-            {card.number}
+            <span style={{ fontSize: s.cornerTop.size }}>{card.number}</span>
+            <span style={{ fontSize: s.colorTag.size }} data-testid="card-color-label">
+              {colorLabel(card.color)}
+            </span>
           </span>
+
+          {/* 出せる札の合図。文字で出すので色覚に依存しない。 */}
+          {playableBadge ? (
+            <span
+              className="absolute rounded-chip bg-table-bg/75 px-[4px] py-[1px] font-bold leading-none text-table-accent"
+              style={{ right: 3, top: 3, fontSize: s.badge.size }}
+              data-testid="card-playable-badge"
+            >
+              ✓ 出せる
+            </span>
+          ) : null}
 
           {illustration ? (
             <img
@@ -189,16 +222,21 @@ export function PlayingCard({
           id={tipId}
           role="tooltip"
           className={[
-            "pointer-events-none absolute left-0 z-50 w-max max-w-[280px] whitespace-nowrap rounded-badge border border-table-tip-line bg-table-surface px-[13px] py-2 text-[12px] font-medium leading-snug text-table-ink shadow-lg",
-            tipOpen ? "block" : "hidden",
+            // 閉じているときは sr-only。display:none にすると aria-describedby の
+            // 参照先が読み上げから消えるため、視覚だけ隠す。
+            tipOpen
+              ? "pointer-events-none absolute left-0 z-50 w-max max-w-[280px] whitespace-nowrap rounded-badge border border-table-tip-line bg-table-surface px-[13px] py-2 text-[12px] font-medium leading-snug text-table-ink shadow-lg"
+              : "sr-only",
           ].join(" ")}
-          style={{ bottom: "calc(100% + 20px)" }}
+          style={tipOpen ? { bottom: "calc(100% + 20px)" } : undefined}
         >
           {description}
-          <span
-            aria-hidden="true"
-            className="absolute -bottom-[6px] left-[18px] h-[11px] w-[11px] rotate-45 border-b border-r border-table-tip-line bg-table-surface"
-          />
+          {tipOpen ? (
+            <span
+              aria-hidden="true"
+              className="absolute -bottom-[6px] left-[18px] h-[11px] w-[11px] rotate-45 border-b border-r border-table-tip-line bg-table-surface"
+            />
+          ) : null}
         </span>
       ) : null}
     </Tag>
