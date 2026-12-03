@@ -1,4 +1,4 @@
-import { index, integer, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 import { games } from "./games";
 import { players } from "./players";
@@ -14,7 +14,8 @@ export const uiEvents = pgTable(
     id: integer("id").generatedAlwaysAsIdentity().primaryKey(),
     roomId: integer("room_id").references(() => rooms.id, { onDelete: "cascade" }),
     gameId: integer("game_id").references(() => games.id, { onDelete: "cascade" }),
-    playerId: integer("player_id").references(() => players.id, { onDelete: "set null" }),
+    // players.id は uuid（rooms / games は integer）。room_players.player_id と同じ型に揃える。
+    playerId: uuid("player_id").references(() => players.id, { onDelete: "set null" }),
     /** 端末ごとの識別子（Cookie とは別。個人情報を含めないランダム値）。 */
     sessionId: text("session_id"),
     /** 画面: lobby / room / game。 */
