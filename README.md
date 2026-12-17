@@ -23,8 +23,6 @@
 | Tailwind CSS | カードやボタンの余白・配色を共通のクラスで調整するため。 |
 | Vite | React Router、Workers、Tailwind CSS のビルド設定をまとめるため。 |
 
-採用時の経緯が未確認の項目は、現行の実装がどの要件に役立つかを記載しています。
-
 [仕組み・代替案・依存関係](docs/tech-stack.md)
 
 ## 起動
