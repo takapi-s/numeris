@@ -1,14 +1,20 @@
 # 技術選定
 
-現行版は React Router v7 と Cloudflare Workers で画面とサーバー処理をまとめ、Drizzle で PostgreSQL を操作します。対戦中の変更通知には Supabase Realtime を使います。旧版は CRA と Firebase の構成です。
+5〜10人程度で遊ぶカードゲームです。対戦相手の操作をリアルタイムに反映しながら、維持費を無料枠内に収めることを目標にしています。
 
-**記録の読み方**　実装の説明はリンク先のコードに基づきます。別途根拠を示した箇所以外、採用理由と当時の比較の有無は不明です。代替案・制約・見直し条件は現行実装を基にした事後評価です。
+## 開発の背景と設計
+
+旧版で利用していた Firebase の構成を続けるには課金が必要になったため、構成を見直しました。想定利用者は5〜10人程度です。費用を抑えることに加え、相手がカードを出すたびに全員が手動で画面を更新せずに済むことを重視しました。
+
+例えば、相手がカードを出したら、同じ部屋の画面に変更を伝える必要があります。現行版では PostgreSQL にある対戦イベントの変更を Supabase Realtime で購読し、通知をきっかけに最新の情報を読み直します。React Router は画面ごとの取得・更新を、Drizzle はサーバーからの DB 操作を担当します。無料枠に収まるかは人数だけでは決まらないため、対戦ごとの通知数と再取得回数が見直しの目安になります。
+
+開発の背景は開発者の説明に基づきます。以下の代替案は事後比較です。個々のライブラリについて、明記したもの以外は採用時の比較の有無や決め手が不明です。
 
 ## 処理の流れと事後比較
 
-### 出発点と新旧の境界
+### 新旧の構成
 
-[ルート README](../README.md) によると現行版は app-starter ベース。個々の依存を独自に比較して選んだかは不明。[旧版](../legacy/package.json)は Create React App・React Router v6・Firebase で、[現行版](../modern/apps/client/package.json)とはビルド方法もデータアクセスも異なる。
+[旧版](../legacy/package.json)は Create React App・React Router v6・Firebase で、[現行版](../modern/apps/client/package.json)とはビルド方法もデータアクセスも異なる。
 
 ### TypeScript と React
 
@@ -38,7 +44,7 @@ Next.js でも SSR は可能。App Router はファイル配置でルートを�
 
 [Vite 設定](../modern/apps/client/vite.config.ts)は Cloudflare プラグインの SSR 環境と React Router のビルドを結び、Tailwind CSS とパス解決を同じ処理に組み込む。常駐 Node.js サーバーと比較すると、Workers では環境バインディングの受け渡しとライブラリの互換性が検証点になる。Tailwind のクラスは小さな調整を JSX 内で完結できるが、複雑なカード表現には[専用 CSS](../modern/apps/client/app/routes/decks/styles/card-content.css)も併用している。
 
-[旧版のゲーム処理](../legacy/src/hooks/useGameLogic.ts)では Firebase SDK を利用する。現行版はプレイヤーや部屋の関係をテーブルで表し、サーバーでの変更とブラウザへの通知を分けて追える。その分、SQL のスキーマ変更と購読条件の両方を維持する必要がある。旧版から移行した動機は不明。
+[旧版のゲーム処理](../legacy/src/hooks/useGameLogic.ts)では Firebase SDK を利用する。現行版はプレイヤーや部屋の関係をテーブルで表し、サーバーでの変更とブラウザへの通知を分けて追える。その分、SQL のスキーマ変更と購読条件の両方を維持する必要がある。
 
 ## 直接依存の一覧
 

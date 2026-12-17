@@ -1,6 +1,6 @@
-# app-starter
+# Numeris 現行版
 
-Cloudflare Workers + Supabase + Clerk + React Router v7 で動く、モノレポのアプリケーションスターターです。最小構成でサインイン〜ルーティング〜DB アクセス（Hyperdrive 経由）まで揃えてあり、各種設定名を変更してもそのまま動作するように構成しています。
+対戦型カードゲームの現行実装です。リアルタイム同期の流れと構成の背景は[技術選定](../docs/tech-stack.md)を参照してください。
 
 ## スタック概要
 
@@ -73,7 +73,7 @@ git push -u origin main
 rm -rf .git
 git init
 git add -A
-git commit -m "chore: scaffold from app-starter"
+git commit -m "chore: initialize Numeris"
 git branch -M main
 git remote add origin git@github.com:<your-org-or-user>/<your-repo>.git
 git push -u origin main
