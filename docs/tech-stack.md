@@ -18,6 +18,8 @@
 
 ### TypeScript と React
 
+TypeScript を選んだ理由は、AI が生成したコードの型の不整合を実行前に検出できることです。例えば、プレイヤー情報のプロパティ名を変更した際、生成された画面コードに古い名前が残っていれば型検査で見つけられます。
+
 [対戦ルート](../modern/apps/client/app/routes/game.$roomID/route.tsx)では loader の戻り値を LoaderData として表し、[ドメイン型](../modern/apps/client/app/domain/types.ts)で DB 操作の型を共有する。JavaScript だけの場合と比べ、プロパティの変更がどの呼び出しを壊すかを実行前に追いやすい。型は変換時に消えるので、フォームや外部通知の値は実行時に確認する必要がある。
 
 React は状態から表示を組み立て、購読の開始と解除には effect を使う。Vue のリアクティブな参照とライフサイクルでも同じ管理ができる。置換する場合は JSX に加えルートとフックの移植が必要になる。[Zustand](../modern/apps/client/app/stores/toastStore.ts) は通知状態をコンポーネント外で共有する。単一画面の状態ならローカル state の方が依存を減らせる。
