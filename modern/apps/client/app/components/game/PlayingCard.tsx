@@ -173,14 +173,14 @@ export function PlayingCard({
             </span>
           </span>
 
-          {/* 出せる札の合図。文字で出すので色覚に依存しない。 */}
+          {/* 出せる札の合図。手札は右端が次の札に隠れるので、左下の見える側へ置く。 */}
           {playableBadge ? (
             <span
-              className="absolute rounded-chip bg-table-bg/75 px-[4px] py-[1px] font-bold leading-none text-table-accent"
-              style={{ right: 3, top: 3, fontSize: s.badge.size }}
+              className="absolute rounded-chip bg-table-bg/90 px-[4px] py-[1px] font-bold leading-none text-table-accent"
+              style={{ left: 6, top: size === "hand" ? 24 : 20, fontSize: s.badge.size }}
               data-testid="card-playable-badge"
             >
-              ✓ 出せる
+              出せる
             </span>
           ) : null}
 
