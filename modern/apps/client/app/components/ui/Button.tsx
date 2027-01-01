@@ -4,7 +4,7 @@ type Variant = "primary" | "secondary" | "ghost" | "quiet" | "danger";
 type Size = "sm" | "md" | "lg";
 
 const base =
-  "inline-flex items-center justify-center font-bold transition disabled:cursor-not-allowed";
+  "inline-flex items-center justify-center font-medium transition disabled:cursor-not-allowed";
 
 /** 色はトークンのみ。Figma に赤系のエラー色は無いので danger も accent で表現する。 */
 const variants: Record<Variant, string> = {

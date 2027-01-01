@@ -156,7 +156,7 @@ export function PlayingCard({
           "h-full w-full transition-[transform,box-shadow] duration-150",
           tipOpen ? "-translate-y-3 shadow-lift" : "",
         ].join(" ")}
-        style={{ background: "var(--color-table-ink)", borderRadius: s.outer, padding: s.pad }}
+        style={{ background: "var(--color-card-ink)", borderRadius: s.outer, padding: s.pad }}
       >
         <div
           className="relative h-full w-full overflow-hidden"
@@ -164,7 +164,7 @@ export function PlayingCard({
         >
           {/* 数字の隣に色名を固定表示する（色だけで判別させない）。 */}
           <span
-            className="absolute flex items-baseline font-bold leading-none text-table-ink"
+            className="absolute flex items-baseline font-bold leading-none text-card-ink"
             style={{ left: s.cornerTop.left, top: s.cornerTop.top, gap: s.colorTag.gap }}
           >
             <span style={{ fontSize: s.cornerTop.size }}>{card.number}</span>
@@ -199,7 +199,7 @@ export function PlayingCard({
 
           {abilityTitle ? (
             <span
-              className="absolute truncate font-bold leading-tight text-table-ink"
+              className="absolute truncate font-bold leading-tight text-card-ink"
               style={{
                 left: s.ability.left,
                 bottom: s.ability.bottom,
@@ -280,7 +280,7 @@ export function CardBackStack({
               borderRadius: 5,
             }}
           >
-            <span className="text-[13px] font-bold text-table-accent">T</span>
+            <span className="text-[13px] font-bold text-card-ink">T</span>
           </div>
         </div>
       ))}

@@ -7,7 +7,7 @@ export function Card({
   return (
     <div
       {...props}
-      className={`rounded-panel border border-table-border bg-table-panel ${className}`}
+      className={`border border-table-border bg-table-panel ${className}`}
     />
   );
 }

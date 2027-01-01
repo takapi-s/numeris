@@ -3,6 +3,8 @@
 出典: `HQs4FwmOcoAUirISA5paby` の実測値（`get_design_context` 2:153 / 2:10）＋ `modern/docs/game-rules.md`（実装が正）。
 **Figma が正**（zinc + fuchsia の現行実装は破棄前提）。実装は numeris 側。私はコードを書いていません。
 
+2027-01 追記: 実装の見た目は、暗い緑と蛍光の黄緑、同じ角丸カードの並びをやめ、紙の部屋・墨の文字・フェルトの卓・朱の操作色へ改めた。寸法と文言の正は引き続きこの文書、色の現行値は `modern/apps/client/app/app.css`。
+
 ---
 
 ## 0. カード構成（ルールが正）
@@ -19,23 +21,26 @@
 ```css
 @theme {
   /* 面 */
-  --color-table-bg:        #0b1a17; /* 画面背景 */
-  --color-table-panel:     #10231d; /* 大パネル(960x600)・手札パネル */
-  --color-table-pill:      #152b25; /* ルームピル・バッジ・招待カード・プレイヤーリスト */
-  --color-table-sunken:    #1a3027; /* 非活性ボタン・スケルトン・空き席 */
-  --color-table-surface:   #244032; /* コードをコピー */
-  --color-table-seat:      #344e43; /* 参加済みの席チップ */
+  --color-table-bg:        #efe6d6; /* 画面背景（紙） */
+  --color-table-panel:     #f7f1e6; /* 大パネル・手札パネル */
+  --color-table-pill:      #e7dcc8; /* ピル・席 */
+  --color-table-sunken:    #e4d7c2; /* 非活性・空き席 */
+  --color-table-surface:   #fbf7ef; /* 入力面 */
+  --color-table-seat:      #d9ccb6; /* 参加済みの席 */
   /* 卓 */
-  --color-table-felt:      #17382c;
-  --color-table-felt-line: #355b46; /* 外周1px */
-  --color-table-felt-in:   #294c3a; /* 内周1px */
+  --color-table-felt:      #1c4636;
+  --color-table-felt-line: #143328; /* 外周1px */
+  --color-table-felt-in:   #2d5c48; /* 内周1px */
+  --color-felt-ink:        #f4efe4; /* フェルト上の本文 */
+  --color-felt-muted:      #c9d6ce; /* フェルト上の補助 */
   /* 文字・線 */
-  --color-table-ink:       #f6f3e9; /* 本文 */
-  --color-table-ink-muted: #a8bbb0; /* 補助 */
-  --color-table-border:    #30473f; /* 1px 罫線 */
+  --color-table-ink:       #1d1914; /* 紙の上の本文 */
+  --color-table-ink-muted: #4f493f; /* 補助 */
+  --color-table-border:    #cbbda6; /* 1px 罫線 */
+  --color-card-ink:        #f6f3e9; /* カード面の文字と縁 */
   /* アクセント（1色1役） */
-  --color-table-accent:     #d3f880; /* 手番・主CTA・選択中・HOST。装飾に使わない */
-  --color-table-accent-ink: #17251d; /* アクセント上の文字 */
+  --color-table-accent:     #9e342c; /* 手番・主CTA・選択中。装飾に使わない */
+  --color-table-accent-ink: #f8f3ea; /* アクセント上の文字 */
   /* カード（3色のみ） */
   --color-card-back:       #2c4a3c;
   --color-card-back-line:  #75917a;
@@ -54,18 +59,19 @@
 | `card-red/green/blue` | カード面のみ。UI の強調に使わない |
 | 赤 `rose` 系 | 新設しない（Figma にエラー色が無い）。400 はバナー枠を `#a54d43` の1px に留める |
 
-**コントラスト実測**
+**コントラスト（紙の配色、2027-01 再計算）**
 | 組 | 比 | 判定 |
 |---|---|---|
-| ink / bg | 16.11:1 | OK |
-| ink-muted / bg | 8.86:1 | OK |
-| ink-muted / panel | 8.12:1 | OK |
-| ink-muted / felt | 6.35:1 | OK |
-| accent / bg | 14.91:1 | OK |
-| accent-ink / accent | 13.28:1 | OK |
-| ink / card-red | 5.05:1 | OK |
-| ink / card-blue | 5.25:1 | OK |
-| ink / card-green | 4.60:1 | ギリAA |
+| ink / bg | 14.12:1 | OK |
+| ink-muted / bg | 7.19:1 | OK |
+| ink-muted / panel | 7.92:1 | OK |
+| accent / bg | 5.69:1 | OK |
+| accent-ink / accent | 6.37:1 | OK |
+| felt-ink / felt | 9.26:1 | OK |
+| felt-muted / felt | 7.07:1 | OK |
+| card-ink / card-red | 5.05:1 | OK |
+| card-ink / card-blue | 5.25:1 | OK |
+| card-ink / card-green | 4.60:1 | ギリAA |
 
 ---
 

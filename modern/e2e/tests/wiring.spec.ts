@@ -39,11 +39,11 @@ test("ロビー→待機室→ゲームの主要操作が通る（段階2〜4）
     await setupPlayer(b, `e2e-b-${s}`);
     await b.goto("/");
     await b
-      .locator("li", { hasText: `Room #${code}` })
+      .locator("li", { hasText: code })
       .locator("button", { hasText: "参加" })
       .click();
     await expect(b).toHaveURL(new RegExp(`/rooms/${code}$`));
-    await expect(b.locator("body")).toContainText(`Room #${code}`);
+    await expect(b.locator("body")).toContainText(code);
 
     // start-game（オーナー）
     await startGame(a, code);

@@ -9,12 +9,12 @@ export function InviteCard({ code }: { code: string }) {
 
   return (
     <div
-      className="rounded-invite border border-table-border bg-table-pill px-6 py-6"
+      className="border-y border-table-border py-5"
       data-testid="invite-card"
     >
-      <p className="text-[12px] font-bold tracking-[0.06em] text-table-ink-muted">ROOM CODE</p>
+      <p className="text-[12px] text-table-ink-muted">招待コード</p>
       <p
-        className="mt-3 select-all text-[38px] font-semibold leading-none tracking-[5px] text-table-ink"
+        className="mt-2 select-all font-display text-[40px] leading-none tracking-[0.18em] text-table-ink"
         data-testid="room-code-value"
       >
         {code}
@@ -30,16 +30,12 @@ export function InviteCard({ code }: { code: string }) {
             setCopied(false);
           }
         }}
-        className="mt-6 h-12 w-full rounded-btn bg-table-surface text-[14px] font-bold text-table-accent hover:brightness-110"
+        className="mt-4 text-[13px] text-table-ink underline decoration-table-border underline-offset-4 hover:decoration-table-ink"
       >
         {copied ? "コピーしました" : "コードをコピー"}
       </button>
-      <p className="mt-3 text-[11px] leading-relaxed text-table-ink-muted [word-break:keep-all]">
-        参加する人は
-        <br />
-        /rooms/{code}
-        <br />
-        を開いてください。
+      <p className="mt-3 text-[12px] leading-relaxed text-table-ink-muted">
+        参加する人は /rooms/{code} を開くか、ロビーでこのコードを入れます。
       </p>
     </div>
   );

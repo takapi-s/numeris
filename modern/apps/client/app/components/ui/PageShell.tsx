@@ -17,7 +17,7 @@ export function PageShell({
         className={
           wide
             ? "mx-auto w-full max-w-[1440px] px-12 py-6"
-            : "mx-auto w-full max-w-5xl px-6 pb-10 pt-8"
+            : "mx-auto w-full max-w-4xl px-6 pb-12 pt-8"
         }
       >
         {children}
