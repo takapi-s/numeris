@@ -15,7 +15,7 @@ test("2人で開始して、引く→パス→カードを出すまで通る", a
     // 2人目が参加（/rooms/<code> の loader が参加処理をする）
     await setupPlayer(b, `e2e-b-${s}`);
     await b.goto(`/rooms/${code}`);
-    await expect(b.locator("body")).toContainText(`Room #${code}`);
+    await expect(b.locator("body")).toContainText(code);
 
     await startGame(a, code);
 

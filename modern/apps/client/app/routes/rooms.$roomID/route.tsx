@@ -3,12 +3,10 @@ import { useCallback, useEffect } from "react";
 import { Form, Link, href, redirect, useNavigate, useRevalidator } from "react-router";
 import type { AudioCueID } from "../../audio/audioCue";
 import { bgmPath, sfxPath } from "../../audio/engine";
-import { BgmToggle } from "../../components/audio/BgmToggle";
 import { InviteCard } from "../../components/game/InviteCard";
-import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import { PageShell } from "../../components/ui/PageShell";
+import { SiteHeader } from "../../components/ui/SiteHeader";
 import { GameService } from "../../domain/GameService";
 import { PlayerService } from "../../domain/PlayerService";
 import { RoomService } from "../../domain/RoomService";
@@ -198,168 +196,105 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
 
   return (
     <PageShell>
-      <header className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-table-ink-muted">Room</p>
-          <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
-            Room #{room.code}
-          </h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <BgmToggle screen="room" roomId={room.id} />
-          <Link to={href("/")}>
-            <Button variant="secondary" size="sm" type="button">
-              Home
-            </Button>
+      <SiteHeader
+        screen="room"
+        roomId={room.id}
+        playerName={displayPlayers.find((p) => p.playerId === playerId)?.displayName}
+        trailing={
+          <Link
+            to={href("/game/:roomID", { roomID: room.code })}
+            className="text-[13px] text-table-ink-muted underline decoration-table-border underline-offset-4 hover:text-table-ink"
+          >
+            卓を見る
           </Link>
-          <Link to={href("/game/:roomID", { roomID: room.code })}>
-            <Button variant="ghost" size="sm" type="button">
-              Game
-            </Button>
-          </Link>
-        </div>
-      </header>
+        }
+      />
 
-      <section className="mt-6 grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-table-ink">参加メンバー</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">最大5人（5人対戦まで）</p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge
-                tone={
-                  room.status === "waiting"
-                    ? "success"
-                    : room.status === "in_game"
-                      ? "info"
-                      : "neutral"
-                }
-              >
-                {room.status === "waiting"
-                  ? "募集中"
-                  : room.status === "in_game"
-                    ? "対戦中"
-                    : "終了"}
-              </Badge>
-              <Badge tone="neutral">{displayPlayers.length}/5</Badge>
-            </div>
-          </CardHeader>
+      <section className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1fr)_16rem]">
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <h1 className="font-display text-[32px] tracking-[0.14em] text-table-ink">{room.code}</h1>
+            <p className="text-[13px] text-table-ink-muted">
+              {room.status === "waiting" ? "募集中" : room.status === "in_game" ? "対戦中" : "終了"}
+              {" · "}
+              {displayPlayers.length}/5人
+            </p>
+          </div>
+          <p className="mt-2 text-[14px] text-table-ink-muted">
+            全員が同じ60枚で対戦します。赤・緑・青の0〜9が各2枚です。
+          </p>
 
-          <CardContent>
-            {/* 5 席を常に表示し、空きは dashed で示す（Figma の席チップ） */}
-            <ul className="grid grid-cols-5 gap-2" data-testid="seat-list">
-              {SEAT_SLOTS.map((slot, i) => {
-                const p = displayPlayers[i];
-                if (!p) {
-                  return (
-                    <li
-                      key={`empty-${slot}`}
-                      className="flex h-[110px] flex-col items-center justify-center gap-2 rounded-list border border-dashed border-table-border bg-table-sunken text-[12px] text-table-ink-muted"
-                    >
-                      <span className="text-[10px] font-bold tracking-[0.08em]">SEAT {i + 1}</span>
-                      空き
-                    </li>
-                  );
-                }
-                const isMe = p.playerId === playerId;
+          <ul className="mt-6 divide-y divide-table-border border-y border-table-border" data-testid="seat-list">
+            {SEAT_SLOTS.map((slot, i) => {
+              const p = displayPlayers[i];
+              if (!p) {
                 return (
                   <li
-                    key={p.playerId}
-                    className={[
-                      "flex h-[110px] flex-col items-center justify-center gap-2 rounded-list border px-2 text-center",
-                      isMe
-                        ? "border-2 border-table-accent bg-table-seat"
-                        : "border-table-border bg-table-pill",
-                    ].join(" ")}
+                    key={`empty-${slot}`}
+                    className="flex items-baseline justify-between gap-3 py-3 text-[14px] text-table-ink-muted"
                   >
-                    {p.isOwner ? (
-                      <span className="rounded-badge bg-table-pill px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-table-accent">
-                        HOST
-                      </span>
-                    ) : (
-                      <span className="text-[10px] font-bold tracking-[0.08em] text-table-ink-muted">
-                        SEAT {i + 1}
-                      </span>
-                    )}
-                    <p className="w-full truncate text-[15px] font-bold text-table-ink">
-                      {p.displayName}
-                    </p>
-                    <span
-                      className="rounded-chip bg-table-sunken px-2 py-0.5 text-[10px] font-bold text-table-ink-muted"
-                      data-testid="seat-wins"
-                    >
-                      {`勝利 ${p.wins}`}
-                    </span>
-                    {isMe ? <span className="text-[11px] text-table-accent">あなた</span> : null}
+                    <span>席 {i + 1}</span>
+                    <span>空き</span>
                   </li>
                 );
-              })}
-            </ul>
-          </CardContent>
-        </Card>
+              }
+              const isMe = p.playerId === playerId;
+              return (
+                <li key={p.playerId} className="flex items-baseline justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-[16px] text-table-ink">
+                      {p.displayName}
+                      {isMe ? <span className="ml-2 text-[12px] text-table-accent">あなた</span> : null}
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-table-ink-muted">
+                      {p.isOwner ? "ホスト" : `席 ${i + 1}`}
+                      {" · "}
+                      <span data-testid="seat-wins">{`勝利 ${p.wins}`}</span>
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
 
-        <div className="space-y-4">
+        <div>
           <InviteCard code={room.code} />
 
-          <Card>
-            <CardHeader>
-              <h2 className="text-sm font-semibold text-table-ink">デッキ</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">全員が同じ固定デッキで対戦します</p>
-            </CardHeader>
-            <CardContent>
-              <div className="rounded-btn border border-table-border bg-table-surface p-4">
-                <p className="text-sm font-semibold text-table-ink">ノーマルデッキ（固定）</p>
-                <p className="mt-1 text-xs text-table-ink-muted">
-                  赤・緑・青 × 0〜9 を各2枚の60枚。選択・編集はできません。
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+          <div className="mt-6 space-y-3">
+            <Form method="post" className="contents">
+              <input type="hidden" name="intent" value="start_game" />
+              <Button
+                variant="primary"
+                className="w-full rounded-none"
+                type="submit"
+                onClick={() => logRoomUi("start-game", { playerCount: displayPlayers.length })}
+                disabled={!me.isOwner || displayPlayers.length < 2 || room.status !== "waiting"}
+              >
+                はじめる
+              </Button>
+            </Form>
 
-          <Card>
-            <CardHeader>
-              <h2 className="text-sm font-semibold text-table-ink">操作</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">開始はオーナーのみ</p>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Form method="post" className="contents">
-                <input type="hidden" name="intent" value="start_game" />
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  type="submit"
-                  onClick={() => logRoomUi("start-game", { playerCount: displayPlayers.length })}
-                  disabled={!me.isOwner || displayPlayers.length < 2 || room.status !== "waiting"}
-                >
-                  ゲーム開始
-                </Button>
-              </Form>
+            <Form method="post" className="contents">
+              <input type="hidden" name="intent" value="leave_room" />
+              <Button
+                variant="secondary"
+                className="w-full rounded-none"
+                type="submit"
+                onClick={() =>
+                  logRoomUi("leave-room", {
+                    phase: leaveRoomPhase(room.status === "in_game" ? "playing" : null),
+                  })
+                }
+              >
+                卓を出る
+              </Button>
+            </Form>
 
-              <Form method="post" className="contents">
-                <input type="hidden" name="intent" value="leave_room" />
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  type="submit"
-                  onClick={() =>
-                    logRoomUi("leave-room", {
-                      phase: leaveRoomPhase(room.status === "in_game" ? "playing" : null),
-                    })
-                  }
-                >
-                  退出
-                </Button>
-              </Form>
-
-              <div className="rounded-btn bg-table-pill p-4 border border-table-border">
-                <p className="text-xs text-table-ink-muted">
-                  2人以上そろえばオーナーが開始できます。デッキは全員ノーマル固定です。
-                </p>
-              </div>
-            </CardContent>
-          </Card>
+            <p className="text-[12px] leading-relaxed text-table-ink-muted">
+              2人そろえば、ホストが始められます。
+            </p>
+          </div>
         </div>
       </section>
     </PageShell>

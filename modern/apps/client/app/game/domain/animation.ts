@@ -50,21 +50,28 @@ export const PASS_NOTICE = {
 } as const;
 
 /**
- * 手札スロットのステージ座標（1440×900 基準）。手札パネルの内側に
- * left 306 + 86n / top 46 で 102×146 を並べる。配布・引くの飛翔先はここ。
+ * 手札スロット。手札パネル（幅 1344）の中央に、枚数ぶんの列を置く。
+ * 配布・引くの飛翔先も同じ位置を使う。
  */
 export const HAND_SLOT = {
-  left: 306,
   pitch: 86,
   top: 46,
   width: 102,
   height: 146,
+  panelWidth: 1344,
 } as const;
 
-/** index 番目の手札スロット（ステージ座標）。 */
-export function handSlotStageRect(index: number): Rect {
+/** 手札 count 枚の列の左端。パネル中央に揃える。 */
+export function handGroupLeft(count: number): number {
+  const n = Math.max(1, count);
+  const groupWidth = (n - 1) * HAND_SLOT.pitch + HAND_SLOT.width;
+  return (HAND_SLOT.panelWidth - groupWidth) / 2;
+}
+
+/** index 番目の手札スロット。count は、そのとき並ぶ手札の枚数。 */
+export function handSlotStageRect(index: number, count: number): Rect {
   return {
-    x: HAND_SLOT.left + index * HAND_SLOT.pitch,
+    x: handGroupLeft(count) + index * HAND_SLOT.pitch,
     y: HAND_SLOT.top,
     width: HAND_SLOT.width,
     height: HAND_SLOT.height,

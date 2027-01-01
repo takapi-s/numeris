@@ -31,6 +31,7 @@ import type { GameCard, GameState } from "../../game/domain/GameState";
 import {
   ANIM,
   HAND_SLOT,
+  handGroupLeft,
   PASS_NOTICE,
   type Rect,
   dealTotalMs,
@@ -425,7 +426,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
   const playableCount = handView.filter((h) => h.playable).length;
   // 「出す」は選択中だけ手札の近く（選んだカードの真下）へ移す。未選択は従来の右側。
   const ctaLeft =
-    selectedIndex >= 0 ? Math.min(1094, Math.max(12, 306 + selectedIndex * 86 + 51 - 119)) : 1078;
+    selectedIndex >= 0
+      ? Math.min(
+          1094,
+          Math.max(12, handGroupLeft(handView.length) + selectedIndex * HAND_SLOT.pitch + 51 - 119),
+        )
+      : 1078;
   const ctaTop = selectedIndex >= 0 ? 228 : 58;
   const ctaHeightClass = selectedIndex >= 0 ? "h-[48px]" : "h-[56px]";
 
@@ -550,7 +556,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
     // カードの left/top は“枠の内側”基準なので、1px の border ぶんを足す。
     const originX = panel.left + panelEl.clientLeft * scale;
     const originY = panel.top + panelEl.clientTop * scale;
-    const slot = handSlotStageRect(handView.length);
+    const slot = handSlotStageRect(handView.length, handView.length + 1);
     setDeckPress(true);
     window.setTimeout(() => setDeckPress(false), ANIM.deckPress);
     setDeckOverride(Math.max(0, table.deckCount - 1));
@@ -615,7 +621,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       if (!flightRef.current || flightRef.current.done) flightRef.current = { done: false };
       for (const item of plan) {
         const timer = window.setTimeout(() => {
-          const slot = handSlotStageRect(item.index);
+          const slot = handSlotStageRect(item.index, handView.length);
           addFlight({
             kind: "draw",
             from,
@@ -959,7 +965,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
           const scale = panel.width > 0 ? panel.width / 1344 : 1;
           const originX = panel.left + panelEl.clientLeft * scale;
           const originY = panel.top + panelEl.clientTop * scale;
-          const slot = handSlotStageRect(i - 1);
+          const slot = handSlotStageRect(i - 1, total);
           const from = rectOf(deckEl);
           // 山札は1枚ごとに沈める（key を変えて anim-deck-press を作り直す）。
           setDeckPressTick((tick) => tick + 1);
@@ -1187,8 +1193,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
       >
         <header className="mx-auto flex h-[88px] w-full max-w-[1440px] items-center px-12">
           <div className="flex items-baseline gap-4">
-            <span className="text-[23px] font-bold leading-none text-table-accent">TABLE</span>
-            <span className="text-[12px] font-medium text-table-ink-muted">numeris</span>
+            <span className="font-display text-[23px] leading-none text-table-ink">Numeris</span>
+            <span className="text-[12px] font-medium text-table-ink-muted">友だちと、ひと勝負。</span>
           </div>
           <div className="flex flex-1 justify-center">
             <Pill tone="panel" className="w-[322px]" data-testid="room-code">
@@ -1236,7 +1242,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             <div
               className="absolute"
               style={{
-                left: 202,
+                left: 250,
                 top: 126,
                 width: 844,
                 height: 342,
@@ -1308,8 +1314,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             ) : null}
 
             <span
-              className="absolute z-10 text-[12px] font-medium text-table-ink-muted"
-              style={{ left: 890, top: 218 }}
+              className="absolute z-10 text-[12px] font-medium text-felt-muted"
+              style={{ left: 938, top: 218 }}
             >
               時計回り →
             </span>
@@ -1326,7 +1332,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                     <div
                       className="pointer-events-none absolute z-30 rounded-table border-2 border-dashed"
                       style={{
-                        left: 202,
+                        left: 250,
                         top: 126,
                         width: 844,
                         height: 342,
@@ -1334,7 +1340,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                         borderColor: active
                           ? "var(--color-table-accent)"
                           : "var(--color-table-border)",
-                        background: active ? "rgba(211,248,128,0.06)" : "transparent",
+                        background: active ? "rgba(158,52,44,0.12)" : "transparent",
                       }}
                       data-testid="drop-zone"
                     />
@@ -1346,7 +1352,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {!deckEmpty ? (
               <div
                 className={`absolute z-20${dealing ? " anim-shuffle" : ""}`}
-                style={{ left: 493, top: 224 }}
+                style={{ left: 541, top: 224 }}
                 data-testid="deck-stack"
                 data-deck-press={dealing || deckPress ? "true" : undefined}
               >
@@ -1382,7 +1388,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                             borderRadius: 5,
                           }}
                         >
-                          <span className="text-[23px] font-bold text-table-accent">T</span>
+                          <span className="text-[23px] font-bold text-card-ink">T</span>
                         </div>
                       </div>
                     ))}
@@ -1391,8 +1397,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               </div>
             ) : (
               <div
-                className="absolute z-20 flex items-center justify-center rounded-card border border-dashed border-table-border text-[11px] text-table-ink-muted"
-                style={{ left: 493, top: 254, width: 84, height: 60 }}
+                className="absolute z-20 flex items-center justify-center rounded-card border border-dashed border-felt-muted text-[11px] text-felt-muted"
+                style={{ left: 541, top: 254, width: 84, height: 60 }}
                 data-testid="deck-empty"
               >
                 山札なし
@@ -1403,7 +1409,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             <Form
               method="post"
               className="absolute z-20"
-              style={{ left: 481, top: 359 }}
+              style={{ left: 529, top: 359 }}
               onSubmit={() => {
                 if (canDrawNow) startDrawFlight();
                 cancelPendingSelection();
@@ -1417,8 +1423,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 className={[
                   "h-[34px] w-[124px] rounded-card-out border text-[13px] font-bold",
                   canDrawNow
-                    ? "text-table-accent"
-                    : "cursor-not-allowed border-table-border bg-table-sunken text-table-ink-muted",
+                    ? "text-felt-ink"
+                    : "cursor-not-allowed border-felt-muted bg-table-felt text-felt-muted",
                 ].join(" ")}
                 style={
                   canDrawNow
@@ -1434,8 +1440,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </Form>
 
             <div
-              className="absolute z-20 text-center text-[11px] font-medium text-table-ink-muted"
-              style={{ left: 401, top: 400, width: 284 }}
+              className="absolute z-20 text-center text-[11px] font-medium text-felt-muted"
+              style={{ left: 449, top: 400, width: 284 }}
             >
               山札 {deckCountView}
               {drawReason ? (
@@ -1449,7 +1455,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             <div
               ref={discardPileRef}
               className="absolute z-20"
-              style={{ left: 661, top: 216 }}
+              style={{ left: 709, top: 216 }}
               data-testid="discard-pile"
             >
               {discardTopView ? (
@@ -1467,7 +1473,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                 />
               ) : (
                 <div
-                  className="flex items-center justify-center rounded-card-out border border-dashed border-table-border text-[11px] text-table-ink-muted"
+                  className="flex items-center justify-center rounded-card-out border border-dashed border-felt-muted text-[11px] text-felt-muted"
                   style={{ width: 92, height: 132 }}
                 >
                   場なし
@@ -1476,8 +1482,8 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             </div>
 
             <div
-              className="absolute z-20 text-center text-[12px] font-medium text-table-ink"
-              style={{ left: 636, top: 365, width: 142 }}
+              className="absolute z-20 text-center text-[12px] font-medium text-felt-ink"
+              style={{ left: 684, top: 365, width: 142 }}
             >
               {discardTopView ? cardFaceLabel(discardTopView) : "場のカード（なし）"}
             </div>
@@ -1485,12 +1491,12 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             <div
               className="absolute z-20 flex items-center justify-center rounded-pill-sm text-[11px] font-medium"
               style={{
-                left: 656,
+                left: 704,
                 top: 402,
                 width: 102,
                 height: 26,
                 background: "var(--color-table-draw)",
-                color: "var(--color-table-accent)",
+                color: "var(--color-card-ink)",
               }}
             >
               いまの色：
@@ -1514,7 +1520,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
             {guideMessage ? (
               <p
                 className="absolute z-20 text-center text-[15px] font-medium text-table-ink"
-                style={{ left: 500, top: 476, width: 520 }}
+                style={{ left: 412, top: 476, width: 520 }}
                 data-testid="guide"
               >
                 {guideMessage}
@@ -1583,7 +1589,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               className="absolute text-[10px] font-bold tracking-[0.12em] text-table-ink-muted"
               style={{ left: 28, top: 22 }}
             >
-              YOUR HAND
+              手札
             </p>
             <p
               className="absolute text-[17px] font-bold text-table-ink"
@@ -1609,7 +1615,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
               </div>
             ) : null}
 
-            {/* 手札カード x=306+86n（選択中は持ち上げ） */}
+            {/* 手札カードはパネル中央に並べる（選択中は持ち上げ） */}
             <div
               className="absolute inset-0"
               onKeyDown={(event) => {
@@ -1659,7 +1665,7 @@ export default function GameRoute({ loaderData, actionData }: Route.ComponentPro
                       .join(" ")}
                     style={{
                       // 位置は transform で持つ（カードを出したとき末尾が詰まる動きを transform で見せる）。
-                      left: HAND_SLOT.left,
+                      left: handGroupLeft(handView.length),
                       top: HAND_SLOT.top,
                       visibility: heldIds.includes(h.card.id) ? "hidden" : undefined,
                       transform: `translate(${i * HAND_SLOT.pitch}px, ${

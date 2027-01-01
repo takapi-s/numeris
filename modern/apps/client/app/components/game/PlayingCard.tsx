@@ -156,7 +156,7 @@ export function PlayingCard({
           "h-full w-full transition-[transform,box-shadow] duration-150",
           tipOpen ? "-translate-y-3 shadow-lift" : "",
         ].join(" ")}
-        style={{ background: "var(--color-table-ink)", borderRadius: s.outer, padding: s.pad }}
+        style={{ background: "var(--color-card-ink)", borderRadius: s.outer, padding: s.pad }}
       >
         <div
           className="relative h-full w-full overflow-hidden"
@@ -164,7 +164,7 @@ export function PlayingCard({
         >
           {/* 数字の隣に色名を固定表示する（色だけで判別させない）。 */}
           <span
-            className="absolute flex items-baseline font-bold leading-none text-table-ink"
+            className="absolute flex items-baseline font-bold leading-none text-card-ink"
             style={{ left: s.cornerTop.left, top: s.cornerTop.top, gap: s.colorTag.gap }}
           >
             <span style={{ fontSize: s.cornerTop.size }}>{card.number}</span>
@@ -173,14 +173,14 @@ export function PlayingCard({
             </span>
           </span>
 
-          {/* 出せる札の合図。文字で出すので色覚に依存しない。 */}
+          {/* 出せる札の合図。手札は右端が次の札に隠れるので、左下の見える側へ置く。 */}
           {playableBadge ? (
             <span
-              className="absolute rounded-chip bg-table-bg/75 px-[4px] py-[1px] font-bold leading-none text-table-accent"
-              style={{ right: 3, top: 3, fontSize: s.badge.size }}
+              className="absolute rounded-chip bg-table-bg/90 px-[4px] py-[1px] font-bold leading-none text-table-accent"
+              style={{ left: 6, top: size === "hand" ? 24 : 20, fontSize: s.badge.size }}
               data-testid="card-playable-badge"
             >
-              ✓ 出せる
+              出せる
             </span>
           ) : null}
 
@@ -199,7 +199,7 @@ export function PlayingCard({
 
           {abilityTitle ? (
             <span
-              className="absolute truncate font-bold leading-tight text-table-ink"
+              className="absolute truncate font-bold leading-tight text-card-ink"
               style={{
                 left: s.ability.left,
                 bottom: s.ability.bottom,
@@ -280,7 +280,7 @@ export function CardBackStack({
               borderRadius: 5,
             }}
           >
-            <span className="text-[13px] font-bold text-table-accent">T</span>
+            <span className="text-[13px] font-bold text-card-ink">T</span>
           </div>
         </div>
       ))}

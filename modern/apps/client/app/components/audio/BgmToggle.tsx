@@ -37,11 +37,11 @@ export function BgmToggle({ screen, roomId = null }: BgmToggleProps) {
       data-testid="bgm-toggle"
       className={
         on
-          ? "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-accent bg-table-pill text-[15px] leading-none text-table-accent"
-          : "inline-flex h-[38px] w-[38px] items-center justify-center rounded-btn border border-table-border text-[15px] leading-none text-table-ink-muted hover:bg-table-pill"
+          ? "inline-flex h-9 items-center justify-center px-1 text-[13px] font-medium text-table-ink underline decoration-table-accent underline-offset-4"
+          : "inline-flex h-9 items-center justify-center px-1 text-[13px] font-medium text-table-ink-muted hover:text-table-ink"
       }
     >
-      ♪
+      {on ? "音あり" : "音なし"}
     </button>
   );
 }

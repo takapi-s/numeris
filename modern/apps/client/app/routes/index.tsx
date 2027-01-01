@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Form, Link, data, href, redirect, useNavigate, useRevalidator } from "react-router";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
-import { BgmToggle } from "../components/audio/BgmToggle";
 import { PageShell } from "../components/ui/PageShell";
+import { SiteHeader } from "../components/ui/SiteHeader";
 import { DeckService } from "../domain/DeckService";
 import { PlayerService } from "../domain/PlayerService";
 import { RoomService } from "../domain/RoomService";
@@ -179,17 +179,11 @@ export async function action(args: Route.ActionArgs) {
 function formatRoomStatus(status: RoomSummary["status"]) {
   switch (status) {
     case "waiting":
-      return {
-        label: "募集中",
-        tone: "bg-table-pill text-table-accent ring-1 border-table-border",
-      };
+      return { label: "募集中", tone: "text-table-accent" };
     case "in_game":
-      return {
-        label: "対戦中",
-        tone: "bg-table-pill text-table-accent ring-1 border-table-border",
-      };
+      return { label: "対戦中", tone: "text-table-ink-muted" };
     case "finished":
-      return { label: "終了", tone: "bg-table-pill text-table-ink ring-1 border-table-border" };
+      return { label: "終了", tone: "text-table-ink-muted" };
   }
 }
 
@@ -300,73 +294,45 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
 
   return (
     <PageShell>
-      <header className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-btn bg-table-pill border border-table-border backdrop-blur">
-            <span className="text-sm font-semibold tracking-wide">N</span>
-          </div>
-          <div>
-            <p className="text-xs font-medium text-table-ink-muted">Numeris</p>
-            <h1 className="text-lg font-semibold tracking-tight sm:text-xl">ルームを選んで対戦</h1>
-          </div>
-        </div>
+      <SiteHeader screen="lobby" playerName={me?.displayName} />
 
-        <nav className="flex items-center gap-2">
-          <BgmToggle screen="lobby" />
-          <Link
-            to={href("/player/setup")}
-            className="inline-flex items-center justify-center rounded-btn bg-table-pill px-3 py-2 text-sm font-medium text-table-ink border border-table-border backdrop-blur transition hover:bg-table-surface"
-          >
-            プレイヤー
-          </Link>
-        </nav>
-      </header>
-
-      <section className="mt-6 grid gap-4 lg:grid-cols-3">
-        <div className="rounded-panel bg-table-pill p-5 border border-table-border backdrop-blur">
-          <p className="text-sm font-medium text-table-ink">クイックスタート</p>
-          <p className="mt-1 text-sm text-table-ink-muted">
-            ルーム作成または参加で、すぐにゲームを開始できます。
+      <section className="mt-8 grid gap-10 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+        <div>
+          <h1 className="font-display text-[28px] leading-tight text-table-ink">卓をひらく</h1>
+          <p className="mt-2 text-[14px] leading-relaxed text-table-ink-muted">
+            新しい卓をつくるか、6文字のコードで入ります。
           </p>
 
           {!me ? (
-            <div className="mt-4 rounded-btn bg-table-pill p-4 ring-1 border-table-border">
-              <p className="text-sm font-medium text-table-ink">プレイヤー名が未設定です</p>
-              <p className="mt-1 text-sm text-table-ink-muted">
-                先にプレイヤー名を設定すると、ルーム作成・参加ができます。
-              </p>
-              <div className="mt-3">
-                <Link
-                  to={href("/player/setup")}
-                  className="inline-flex w-full items-center justify-center rounded-btn bg-table-accent px-4 py-2 text-sm font-semibold text-table-accent-ink transition hover:bg-table-accent"
-                >
-                  プレイヤー名を設定
-                </Link>
-              </div>
+            <div className="mt-6 border-t border-table-border pt-5">
+              <p className="text-[14px] text-table-ink">先に名前を書いてください。</p>
+              <Link
+                to={href("/player/setup")}
+                className="mt-4 inline-flex h-11 items-center justify-center bg-table-accent px-5 text-[14px] text-table-accent-ink hover:brightness-105"
+              >
+                名前を書く
+              </Link>
             </div>
           ) : (
-            <div className="mt-4">
+            <div className="mt-6 border-t border-table-border pt-5">
               <Form method="post" action="?index" className="contents">
                 <input type="hidden" name="intent" value="create_room" />
                 <button
                   type="submit"
                   onClick={() => logLobbyUi("create-room")}
-                  className="inline-flex w-full items-center justify-center rounded-btn bg-table-accent px-4 py-2.5 text-sm font-semibold text-table-accent-ink shadow-[0_0_0_1px_rgba(255,255,255,0.15)_inset] transition hover:brightness-110 active:brightness-95"
+                  className="inline-flex h-11 w-full items-center justify-center bg-table-accent px-5 text-[14px] text-table-accent-ink hover:brightness-105 active:brightness-95"
                 >
-                  新規ルームを作成
+                  新しい卓をつくる
                 </button>
               </Form>
-              <p className="mt-2 text-xs text-table-ink-muted">
-                参加可能なルームがなければ、作成して招待してください。
-              </p>
             </div>
           )}
 
-          <div className="mt-5 border-t border-table-border pt-4">
+          <div className="mt-8">
             <Form method="post" action="?index" className="space-y-2">
               <input type="hidden" name="intent" value="join_by_code" />
-              <label htmlFor="room-code" className="block text-xs font-medium text-table-ink-muted">
-                ルームコードで参加（6文字）
+              <label htmlFor="room-code" className="block text-[13px] text-table-ink-muted">
+                コードで入る
               </label>
               <div className="flex items-stretch gap-2">
                 <Input
@@ -381,23 +347,23 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
                         .slice(0, ROOM_CODE_LENGTH),
                     )
                   }
-                  placeholder="例: ABC234"
+                  placeholder="ABC234"
                   autoComplete="off"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  className="font-mono uppercase tracking-[0.3em] placeholder:tracking-normal"
+                  className="rounded-none uppercase tracking-[0.28em] placeholder:tracking-normal"
                   aria-invalid={joinError ? true : undefined}
                   aria-describedby={joinError ? "room-code-error" : undefined}
                 />
-                <Button variant="secondary" type="submit" className="shrink-0 px-4">
-                  参加
+                <Button variant="secondary" type="submit" className="shrink-0 rounded-none px-4">
+                  入る
                 </Button>
               </div>
               {joinError ? (
                 <p
                   id="room-code-error"
                   role="alert"
-                  className="text-xs font-medium text-table-accent"
+                  className="text-[13px] text-table-accent"
                 >
                   {joinError}
                 </p>
@@ -406,31 +372,21 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
           </div>
         </div>
 
-        <div className="lg:col-span-2 rounded-panel bg-table-pill border border-table-border backdrop-blur">
-          <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-5">
-            <div>
-              <h2 className="text-sm font-semibold text-table-ink">ルーム一覧</h2>
-              <p className="mt-1 text-sm text-table-ink-muted">最大50件（新しい順）</p>
-            </div>
-            <div className="rounded-btn bg-table-surface px-3 py-2 text-xs text-table-ink-muted border border-table-border">
-              合計 <span className="font-semibold text-table-ink">{roomList.length}</span> 件
-            </div>
+        <div>
+          <div className="flex items-baseline justify-between gap-3 border-b border-table-border pb-3">
+            <h2 className="font-display text-[22px] text-table-ink">開いている卓</h2>
+            <p className="text-[12px] text-table-ink-muted">{roomList.length}卓</p>
           </div>
 
           {roomList.length === 0 ? (
-            <div className="px-5 pb-6">
-              <div className="rounded-btn border border-dashed border-table-border bg-table-sunken p-6 text-center">
-                <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-[10px] font-bold tracking-[0.08em] text-table-accent">
-                  EMPTY
-                </span>
-                <p className="mt-3 text-sm font-medium text-table-ink">ルームがまだありません</p>
-                <p className="mt-1 text-sm text-table-ink-muted">
-                  まずは新規ルームを作成して、対戦を始めましょう。
-                </p>
-              </div>
+            <div className="py-8">
+              <p className="text-[15px] text-table-ink">まだ卓がありません。</p>
+              <p className="mt-1 text-[13px] text-table-ink-muted">
+                左から新しい卓をつくると、ここに並びます。
+              </p>
             </div>
           ) : (
-            <ul className="grid gap-3 px-5 pb-6 sm:grid-cols-2">
+            <ul>
               {roomList.map((room) => {
                 const isRoomFull = room.players >= 5;
                 const canJoin = !isRoomFull && room.status === "waiting" && Boolean(me);
@@ -439,62 +395,49 @@ export default function IndexRoute({ loaderData, actionData }: Route.ComponentPr
                 return (
                   <li
                     key={room.code}
-                    className="group relative overflow-hidden rounded-panel bg-table-surface p-4 border border-table-border transition hover:bg-table-sunken"
+                    className="flex items-center justify-between gap-4 border-b border-table-border py-4"
                   >
-                    <div className="relative flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex items-center rounded-badge px-2.5 py-1 text-xs font-semibold ${status.tone}`}
-                          >
-                            {status.label}
-                          </span>
-                          {isRoomFull ? (
-                            <span className="inline-flex items-center rounded-badge bg-table-pill px-2.5 py-1 text-xs font-semibold text-table-ink ring-1 border-table-border">
-                              満室
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-2 truncate text-sm font-semibold text-table-ink">
-                          Room #{room.code}
+                    <div className="min-w-0">
+                      <p className="font-display text-[22px] tracking-[0.12em] text-table-ink">
+                        {room.code}
+                      </p>
+                      <p className="mt-1 text-[13px] text-table-ink-muted">
+                        <span className={status.tone}>{status.label}</span>
+                        <span> · {room.players}/5人</span>
+                        {isRoomFull ? <span> · 満席</span> : null}
+                      </p>
+                      {!me ? (
+                        <p className="mt-1 text-[12px] text-table-ink-muted">
+                          入るには名前が必要です。
                         </p>
-                        <p className="mt-1 text-xs text-table-ink-muted">
-                          プレイヤー {room.players}/5
+                      ) : room.status !== "waiting" ? (
+                        <p className="mt-1 text-[12px] text-table-ink-muted">
+                          この卓にはいま入れません。
                         </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        className={[
-                          "shrink-0 rounded-btn px-3 py-2 text-sm font-semibold transition",
-                          canJoin
-                            ? "bg-white text-table-accent-ink hover:bg-table-accent"
-                            : "cursor-not-allowed bg-table-pill text-table-ink-muted border border-table-border",
-                        ].join(" ")}
-                        onClick={() => {
-                          if (!canJoin) return;
-                          // 一覧から部屋を開く操作。SPA 遷移にして、バッファ中のログを落とさない。
-                          logLobbyUi("open-room", {
-                            roomId: room.id,
-                            payload: { code: room.code },
-                          });
-                          navigate(href("/rooms/:roomID", { roomID: room.code }));
-                        }}
-                        disabled={!canJoin}
-                      >
-                        参加
-                      </button>
+                      ) : null}
                     </div>
 
-                    {!me ? (
-                      <p className="relative mt-3 text-xs text-table-ink-muted">
-                        参加するには「プレイヤー名を設定」が必要です。
-                      </p>
-                    ) : room.status !== "waiting" ? (
-                      <p className="relative mt-3 text-xs text-table-ink-muted">
-                        このルームは現在参加できません。
-                      </p>
-                    ) : null}
+                    <button
+                      type="button"
+                      className={[
+                        "shrink-0 px-1 text-[14px] underline underline-offset-4",
+                        canJoin
+                          ? "text-table-ink decoration-table-border hover:decoration-table-ink"
+                          : "cursor-not-allowed text-table-ink-muted decoration-transparent",
+                      ].join(" ")}
+                      onClick={() => {
+                        if (!canJoin) return;
+                        // 一覧から部屋を開く操作。SPA 遷移にして、バッファ中のログを落とさない。
+                        logLobbyUi("open-room", {
+                          roomId: room.id,
+                          payload: { code: room.code },
+                        });
+                        navigate(href("/rooms/:roomID", { roomID: room.code }));
+                      }}
+                      disabled={!canJoin}
+                    >
+                      入る
+                    </button>
                   </li>
                 );
               })}

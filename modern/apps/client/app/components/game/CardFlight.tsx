@@ -55,7 +55,7 @@ function CardBack() {
           borderRadius: 5,
         }}
       >
-        <span className="text-[23px] font-bold text-table-accent">T</span>
+        <span className="text-[23px] font-bold text-card-ink">T</span>
       </div>
     </div>
   );

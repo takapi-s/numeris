@@ -21,7 +21,7 @@ export function GameTableSkeleton() {
       <div
         className="absolute"
         style={{
-          left: 202,
+          left: 250,
           top: 22,
           width: 844,
           height: 342,
@@ -29,13 +29,21 @@ export function GameTableSkeleton() {
           borderRadius: 171,
         }}
       />
-      <div className="absolute" style={{ left: 493, top: 120 }}>
+      <div className="absolute" style={{ left: 541, top: 120 }}>
         <div className="h-[120px] w-[84px] rounded-card bg-table-seat" />
       </div>
-      <div className="absolute" style={{ left: 661, top: 112 }}>
+      <div className="absolute" style={{ left: 709, top: 112 }}>
         <div className="h-[132px] w-[92px] rounded-card-out bg-table-seat" />
       </div>
-      <div className="absolute" style={{ left: 306, top: 662, display: "flex", gap: 12 }}>
+      <div
+        className="absolute"
+        style={{
+          left: (1344 - (7 * 102 + 6 * 12)) / 2,
+          top: 662,
+          display: "flex",
+          gap: 12,
+        }}
+      >
         {SKELETON_HAND.map((slot) => (
           <div key={slot} className="h-[146px] w-[102px] rounded-btn bg-table-sunken" />
         ))}

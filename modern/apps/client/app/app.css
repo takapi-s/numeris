@@ -5,43 +5,46 @@
  * Hex の直書きはコンポーネント側で禁止。必ずこの名前を参照する。
  */
 @theme {
-  /* 面 */
-  --color-table-bg: #0b1a17;
-  --color-table-panel: #10231d;
-  --color-table-pill: #152b25;
-  --color-table-sunken: #1a3027;
-  --color-table-surface: #244032;
-  --color-table-seat: #344e43;
+  /* 面。部屋は紙、卓だけフェルト。 */
+  --color-table-bg: #efe6d6;
+  --color-table-panel: #f7f1e6;
+  --color-table-pill: #e7dcc8;
+  --color-table-sunken: #e4d7c2;
+  --color-table-surface: #fbf7ef;
+  --color-table-seat: #d9ccb6;
 
   /* 卓 */
-  --color-table-felt: #17382c;
-  --color-table-felt-line: #355b46;
-  --color-table-felt-in: #294c3a;
+  --color-table-felt: #1c4636;
+  --color-table-felt-line: #143328;
+  --color-table-felt-in: #2d5c48;
+  --color-felt-ink: #f4efe4;
+  --color-felt-muted: #c9d6ce;
 
-  /* 文字 */
-  --color-table-ink: #f6f3e9;
-  --color-table-ink-muted: #a8bbb0;
-  --color-table-border: #30473f;
+  /* 文字。紙の上は墨、カード面は生成り。 */
+  --color-table-ink: #1d1914;
+  --color-table-ink-muted: #4f493f;
+  --color-table-border: #cbbda6;
+  --color-card-ink: #f6f3e9;
 
-  /* アクセント（1色1役） */
-  --color-table-accent: #d3f880;
-  --color-table-accent-ink: #17251d;
+  /* アクセントは朱。装飾には使わない。 */
+  --color-table-accent: #9e342c;
+  --color-table-accent-ink: #f8f3ea;
 
   /* カード */
-  --color-card-back: #2c4a3c;
-  --color-card-back-line: #75917a;
-  --color-card-back-inset: #52705b;
+  --color-card-back: #23483a;
+  --color-card-back-line: #7d9a86;
+  --color-card-back-inset: #4e6d5a;
   --color-card-red: #a54d43;
   --color-card-green: #357b55;
   --color-card-blue: #396991;
   --color-card-yellow: #8a6a26;
 
-  /* 卓の操作面（Figma 実測。トークン名は用途で固定） */
-  --color-table-draw: #254b37;
-  --color-table-draw-line: #557457;
+  /* 卓の操作面 */
+  --color-table-draw: #245743;
+  --color-table-draw-line: #3f6d58;
 
-  /* ツールチップ（design 仕様。地は table-surface を共用） */
-  --color-table-tip-line: #3d5f50;
+  /* ツールチップ */
+  --color-table-tip-line: #cbbda6;
 
   /* 影 */
   --shadow-lift: 0 10px 24px rgba(0, 0, 0, 0.45);
@@ -62,14 +65,15 @@
   --radius-panel: 28px;
   --radius-table: 171px;
 
-  /* 英字・数字は Inter、和文は Noto Sans JP にフォールバックさせる */
+  /* 英字・数字は Inter、和文は Noto Sans JP。見出しだけ明朝。 */
   --font-sans: "Inter", "Noto Sans JP", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
     "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-display: "Shippori Mincho", "Noto Serif JP", "Hiragino Mincho ProN", serif;
 }
 
 @layer base {
   html {
-    color-scheme: dark;
+    color-scheme: light;
   }
 
   body {

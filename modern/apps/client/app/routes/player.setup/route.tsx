@@ -1,9 +1,9 @@
 import { db } from "@packages/db/client.server";
 import { Form, data, redirect } from "react-router";
 import { Button } from "../../components/ui/Button";
-import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
 import { PageShell } from "../../components/ui/PageShell";
+import { SiteHeader } from "../../components/ui/SiteHeader";
 import { DeckService } from "../../domain/DeckService";
 import { DeckRepository } from "../../domain/repositories/DeckRepository";
 import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
@@ -73,46 +73,39 @@ export default function PlayerSetupRoute({ loaderData, actionData }: Route.Compo
 
   return (
     <PageShell>
-      <header className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium text-table-ink-muted">Player</p>
-          <h1 className="text-lg font-semibold tracking-tight sm:text-xl">プレイヤー設定</h1>
+      <SiteHeader screen="lobby" />
+
+      <div className="mt-10 max-w-md">
+        <h1 className="font-display text-[32px] leading-tight text-table-ink">名前を書く</h1>
+        <p className="mt-2 text-[14px] leading-relaxed text-table-ink-muted">
+          卓に座るときの名前です。あとから席に出ます。
+        </p>
+
+        <div className="mt-8 space-y-3">
+          {reset ? (
+            <output className="block border-l-2 border-table-accent pl-3 text-[14px] text-table-ink">
+              前回のセッションが無効でした。もう一度名前を書いてください。
+            </output>
+          ) : null}
+
+          {error ? (
+            <div className="border-l-2 border-table-accent pl-3 text-[14px] text-table-ink">{error}</div>
+          ) : null}
+
+          <Form method="post" className="space-y-3">
+            <Input
+              name="displayName"
+              placeholder="たかし"
+              maxLength={32}
+              required
+              autoFocus
+              className="rounded-none"
+            />
+            <Button variant="primary" className="w-full rounded-none" type="submit">
+              はじめる
+            </Button>
+          </Form>
         </div>
-      </header>
-
-      <div className="mt-6 grid place-items-center">
-        <Card className="w-full max-w-md">
-          <CardHeader>
-            <h2 className="text-sm font-semibold text-table-ink">表示名</h2>
-            <p className="mt-1 text-sm text-table-ink-muted">ルーム作成・参加に使用します。</p>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {reset ? (
-              <output className="block rounded-btn bg-table-pill p-4 text-sm text-table-ink-muted ring-1 border-table-border">
-                前回のセッションが無効でした。もう一度名前を登録してください。
-              </output>
-            ) : null}
-
-            {error ? (
-              <div className="rounded-btn bg-table-pill p-4 text-sm text-table-ink ring-1 border-table-border">
-                {error}
-              </div>
-            ) : null}
-
-            <Form method="post" className="space-y-3">
-              <Input
-                name="displayName"
-                placeholder="例: takapi"
-                maxLength={32}
-                required
-                autoFocus
-              />
-              <Button variant="primary" className="w-full" type="submit">
-                はじめる
-              </Button>
-            </Form>
-          </CardContent>
-        </Card>
       </div>
     </PageShell>
   );
