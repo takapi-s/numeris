@@ -130,15 +130,18 @@ describe("配布（ドローと同じ飛翔を1枚ずつ）", () => {
     expect(dealtLandingCountAt(5000, 7)).toBe(7);
   });
 
-  it("配布先は手札スロット（306 + 86n / top 46 / 102×146）", () => {
-    expect(handSlotStageRect(0)).toEqual({ x: 306, y: 46, width: 102, height: 146 });
-    expect(handSlotStageRect(3)).toEqual({ x: 564, y: 46, width: 102, height: 146 });
-    expect(handSlotStageRect(6).x).toBe(306 + 6 * 86);
+  it("配布先は手札パネル中央のスロット（top 46 / 102×146）", () => {
+    // 7枚: 幅 618。左端 (1344-618)/2 = 363。
+    expect(handSlotStageRect(0, 7)).toEqual({ x: 363, y: 46, width: 102, height: 146 });
+    expect(handSlotStageRect(3, 7)).toEqual({ x: 363 + 3 * 86, y: 46, width: 102, height: 146 });
+    expect(handSlotStageRect(6, 7).x).toBe(363 + 6 * 86);
+    const groupCenter = handSlotStageRect(0, 7).x + (6 * 86 + 102) / 2;
+    expect(groupCenter).toBe(1344 / 2);
   });
 
   it("配布の飛翔は山札の中心から各スロットの中心へ、scale で実寸に合わせる", () => {
-    const deck = { x: 493, y: 224, width: 84, height: 120 };
-    const slot = handSlotStageRect(2);
+    const deck = { x: 541, y: 224, width: 84, height: 120 };
+    const slot = handSlotStageRect(2, 7);
     const end = flyCard({ from: deck, to: slot, rotate: ANIM.drawRotate, arc: ANIM.drawArc })[2]
       .transform;
     const [, x, y] = end.match(/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/) as RegExpMatchArray;
@@ -158,8 +161,8 @@ describe("出札（手札→場 / 相手席→場）", () => {
   });
 
   it("手札カード 102×146 → 捨て札 92×132 は中心を合わせて縮む", () => {
-    const hand = { x: 306, y: 700, width: 102, height: 146 };
-    const discard = { x: 661, y: 216, width: 92, height: 132 };
+    const hand = { x: 363, y: 700, width: 102, height: 146 };
+    const discard = { x: 709, y: 216, width: 92, height: 132 };
     const frames = flyCard({
       from: hand,
       to: discard,
