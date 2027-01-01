@@ -1,13 +1,18 @@
 import type React from "react";
 
-type Tone = "neutral" | "success" | "info" | "warning" | "danger";
+type Tone = "neutral" | "accent" | "success" | "info" | "warning" | "danger";
 
+/**
+ * ピル地 + アクセント文字のバッジ（Figma §7）。
+ * HOST / ERROR / EMPTY / DRAW / WIN / LOSE はすべてこの1種類で表現する。
+ */
 const tones: Record<Tone, string> = {
-  neutral: "bg-white/10 text-zinc-200 ring-1 ring-white/15",
-  success: "bg-emerald-500/15 text-emerald-200 ring-1 ring-emerald-400/25",
-  info: "bg-sky-500/15 text-sky-200 ring-1 ring-sky-400/25",
-  warning: "bg-amber-500/15 text-amber-200 ring-1 ring-amber-400/25",
-  danger: "bg-rose-500/15 text-rose-200 ring-1 ring-rose-400/25",
+  neutral: "bg-table-pill text-table-accent",
+  accent: "bg-table-accent text-table-accent-ink",
+  success: "bg-table-pill text-table-accent",
+  info: "bg-table-pill text-table-accent",
+  warning: "bg-table-pill text-table-accent",
+  danger: "bg-table-pill text-table-accent",
 };
 
 export function Badge({
@@ -18,8 +23,7 @@ export function Badge({
   return (
     <span
       {...props}
-      className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${tones[tone]} ${className}`}
+      className={`inline-flex items-center rounded-badge px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] ${tones[tone]} ${className}`}
     />
   );
 }
-

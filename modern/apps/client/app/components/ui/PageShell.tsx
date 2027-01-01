@@ -1,16 +1,27 @@
 import type React from "react";
 
-export function PageShell({ children }: { children: React.ReactNode }) {
+/**
+ * 画面の土台。色は table-bg 一色（Figma に装飾グラデーションは無い）。
+ * ゲーム卓は 1440x900 前提のレイアウトを自前で組むため wide を使う。
+ */
+export function PageShell({
+  children,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
-    <div className="min-h-dvh bg-zinc-950 text-zinc-100">
-      <div className="pointer-events-none fixed inset-0 -z-0">
-        <div className="absolute -top-40 left-1/2 h-[520px] w-[880px] -translate-x-1/2 rounded-full bg-fuchsia-500/20 blur-3xl" />
-        <div className="absolute -bottom-56 left-0 h-[520px] w-[820px] rounded-full bg-sky-500/15 blur-3xl" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.08),transparent_45%)]" />
+    <div className="min-h-dvh bg-table-bg text-table-ink">
+      <div
+        className={
+          wide
+            ? "mx-auto w-full max-w-[1440px] px-12 py-6"
+            : "mx-auto w-full max-w-5xl px-6 pb-10 pt-8"
+        }
+      >
+        {children}
       </div>
-
-      <div className="relative mx-auto w-full max-w-5xl px-4 pb-10 pt-8 sm:px-6">{children}</div>
     </div>
   );
 }
-
