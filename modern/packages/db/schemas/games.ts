@@ -19,9 +19,8 @@ export const games = pgTable(
       .$onUpdate(() => sql`now()`),
   },
   (table) => ({
-    roomIdUidIdx: uniqueIndex("games_room_id_uidx").on(table.roomId),
+    // 1 部屋 1 試合の一意制約は 0005 で外した（再戦では新しい games 行を作り、前の試合は履歴として残す）。
     roomIdIdx: index("games_room_id_idx").on(table.roomId),
     publicIdUidIdx: uniqueIndex("games_public_id_uidx").on(table.publicId),
   }),
 );
-

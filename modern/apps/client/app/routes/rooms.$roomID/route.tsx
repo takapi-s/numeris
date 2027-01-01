@@ -1,19 +1,29 @@
-import { useEffect, useMemo, useState } from "react";
-import { Form, Link, href, redirect } from "react-router";
 import { db } from "@packages/db/client.server";
-import { supabaseBrowser } from "../../lib/supabase.client";
-import type { Route } from "./+types/route";
-import { DeckService } from "../../domain/DeckService";
-import { GameService } from "../../domain/GameService";
-import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
-import { PlayerService } from "../../domain/PlayerService";
-import { DeckRepository } from "../../domain/repositories/DeckRepository";
-import { RoomRepository } from "../../domain/repositories/RoomRepository";
-import { RoomService } from "../../domain/RoomService";
+import { useCallback, useEffect } from "react";
+import { Form, Link, href, redirect, useNavigate, useRevalidator } from "react-router";
+import type { AudioCueID } from "../../audio/audioCue";
+import { bgmPath, sfxPath } from "../../audio/engine";
+import { BgmToggle } from "../../components/audio/BgmToggle";
+import { InviteCard } from "../../components/game/InviteCard";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import { PageShell } from "../../components/ui/PageShell";
+import { GameService } from "../../domain/GameService";
+import { PlayerService } from "../../domain/PlayerService";
+import { RoomService } from "../../domain/RoomService";
+import { PlayerRepository } from "../../domain/repositories/PlayerRepository";
+import { RoomRepository } from "../../domain/repositories/RoomRepository";
+import { supabaseBrowser } from "../../lib/supabase.client";
+import { uiLogger } from "../../lib/uiLog";
+import { leaveRoomPhase } from "../../lib/uiEventPayloads";
+import type { Route } from "./+types/route";
+
+/** 5 席ぶんの固定スロット（key に index を使わない）。 */
+const SEAT_SLOTS = ["seat-1", "seat-2", "seat-3", "seat-4", "seat-5"];
+
+/** 対戦画面で鳴らす音（先読みの対象）。 */
+const PRELOAD_CUES: AudioCueID[] = ["deal", "draw", "play", "ability", "win", "lose", "error"];
 
 export const meta: Route.MetaFunction = () => [{ title: "Room" }];
 
@@ -21,12 +31,11 @@ type LoaderData = {
   room: {
     id: number;
     publicId: string;
+    code: string;
     status: "waiting" | "in_game" | "finished";
-    selectedDeck: { id: string; name: string; baseTemplateName: string } | null;
   };
-  players: Array<{ playerId: string; isOwner: boolean }>;
+  players: Array<{ playerId: string; displayName: string; isOwner: boolean; wins: number }>;
   me: { playerId: string; isOwner: boolean };
-  availableDecks: Array<{ id: string; name: string; isActive: boolean; baseTemplateName: string }>;
 };
 
 export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
@@ -35,13 +44,14 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
 
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.requirePlayer(args.request);
-  const deckRepo = new DeckRepository(dbClient);
-  const deckService = new DeckService(deckRepo);
   const roomRepo = new RoomRepository(dbClient);
 
-  const room = await roomRepo.getRoomByPublicId(roomPublicId);
+  const room = await roomRepo.getRoomByIdentifier(roomPublicId);
   if (!room) throw new Response("Room not found", { status: 404 });
 
   const roomService = new RoomService(roomRepo);
@@ -51,38 +61,21 @@ export async function loader(args: Route.LoaderArgs): Promise<LoaderData> {
   const playerRows = await roomRepo.listRoomPlayers(joinedRoom.id);
   const meIsOwner = await roomRepo.isRoomOwner(joinedRoom.id, me.playerId);
 
-  let selectedDeck = joinedRoom.selectedDeckId
-    ? await deckRepo.getPlayerDeckById(joinedRoom.selectedDeckId)
-    : null;
-  if (!selectedDeck && joinedRoom.ownerPlayerId === me.playerId) {
-    const fallbackDeck = await deckService.requireActiveDeck(me.playerId);
-    await roomRepo.setSelectedDeckId(joinedRoom.id, fallbackDeck.id);
-    selectedDeck = fallbackDeck;
-  }
-
-  const availableDecks = meIsOwner ? await deckRepo.listPlayerDecks(me.playerId) : [];
-
   return {
     room: {
       id: room.id,
       publicId: String(room.publicId),
+      code: String(room.code ?? room.publicId),
       status: room.status,
-      selectedDeck: selectedDeck
-        ? {
-            id: selectedDeck.id,
-            name: selectedDeck.name,
-            baseTemplateName: selectedDeck.baseTemplateName,
-          }
-        : null,
     },
-    players: playerRows.map((p) => ({ playerId: String(p.playerId), isOwner: p.isOwner })),
-    me: { playerId: me.playerId, isOwner: meIsOwner },
-    availableDecks: availableDecks.map((deck) => ({
-      id: deck.id,
-      name: deck.name,
-      isActive: deck.isActive,
-      baseTemplateName: deck.baseTemplateName,
+    players: playerRows.map((p) => ({
+      playerId: String(p.playerId),
+      displayName: p.displayName,
+      isOwner: p.isOwner,
+      // 通算勝利数（席の名前の横に「勝利 N」で出す）。未取得の行は 0。
+      wins: Number(p.wins ?? 0),
     })),
+    me: { playerId: me.playerId, isOwner: meIsOwner },
   };
 }
 
@@ -91,10 +84,12 @@ export async function action(args: Route.ActionArgs) {
   if (!roomPublicId) throw new Response("roomID is required", { status: 400 });
 
   const dbClient = db({ DATABASE_URL: args.context.cloudflare.env.HYPERDRIVE.connectionString });
-  const playerService = new PlayerService(new PlayerRepository(dbClient));
+  const playerService = new PlayerService(
+    new PlayerRepository(dbClient),
+    args.context.cloudflare.env,
+  );
   const me = await playerService.requirePlayer(args.request);
   const roomService = new RoomService(new RoomRepository(dbClient));
-  const deckService = new DeckService(new DeckRepository(dbClient));
 
   const formData = await args.request.formData();
   const intent = String(formData.get("intent") ?? "");
@@ -103,99 +98,121 @@ export async function action(args: Route.ActionArgs) {
     return await roomService.leaveRoomByPublicId(roomPublicId, me.playerId);
   }
 
-  const roomRepo = new RoomRepository(dbClient);
-  const room = await roomRepo.getRoomByPublicId(roomPublicId);
-  if (!room) throw new Response("Room not found", { status: 404 });
-  const isOwner = await roomRepo.isRoomOwner(room.id, me.playerId);
-  if (!isOwner) throw new Response("Forbidden", { status: 403 });
-
-  if (intent === "select_deck") {
-    const playerDeckId = String(formData.get("playerDeckId") ?? "");
-    if (!playerDeckId) throw new Response("playerDeckId is required", { status: 400 });
-    const deckRepo = new DeckRepository(dbClient);
-    const ownedDeck = await deckRepo.getPlayerDeckForPlayer(me.playerId, playerDeckId);
-    if (!ownedDeck) throw new Response("Deck not found", { status: 404 });
-
-    await deckService.activateDeck(me.playerId, playerDeckId);
-    await roomRepo.setSelectedDeckId(room.id, playerDeckId);
-    throw redirect(href("/rooms/:roomID", { roomID: roomPublicId }));
-  }
-
   if (intent !== "start_game") {
     throw new Response("Bad Request", { status: 400 });
   }
 
-  await new GameService(dbClient).startGame(roomPublicId);
+  // 部屋の存在確認とオーナー判定は startGame の 1 ステートメントに含める（往復を増やさない）。
+  await new GameService(dbClient).startGame(roomPublicId, me.playerId);
   throw redirect(href("/game/:roomID", { roomID: roomPublicId }));
 }
 
 export default function RoomRoute({ loaderData }: Route.ComponentProps) {
-  const { room, players, me, availableDecks } = loaderData;
+  const { room, players, me } = loaderData;
   const playerId = me.playerId;
-  const [realtimePlayers, setRealtimePlayers] = useState(players);
+  // 参加者は loader の値をそのまま使う（Realtime は再取得のきっかけだけに使う）
+  const revalidator = useRevalidator();
 
   // Realtime購読（実装初期: 差分通知→再取得）
-  useEffect(() => {
-    let cancelled = false;
-    let channel: ReturnType<ReturnType<typeof supabaseBrowser>["channel"]> | null = null;
+  const refresh = useCallback(() => {
+    if (revalidator.state === "idle") revalidator.revalidate();
+  }, [revalidator]);
 
+  useEffect(() => {
+    let channel: ReturnType<ReturnType<typeof supabaseBrowser>["channel"]> | null = null;
     try {
       const supabase = supabaseBrowser();
-
-      const refresh = async () => {
-        const { data, error } = await supabase
-          .from("room_players")
-          .select("is_owner, joined_at, player_id")
-          .eq("room_id", room.id)
-          .order("joined_at", { ascending: true });
-        if (cancelled) return;
-        if (error || !data) return;
-        setRealtimePlayers(
-          data.map((row: any) => ({
-            playerId: row.player_id ?? "unknown",
-            isOwner: !!row.is_owner,
-          })),
-        );
-      };
-
-      void refresh();
-
       channel = supabase
         .channel(`room:${room.id}`)
         .on(
           "postgres_changes",
           { event: "*", schema: "public", table: "room_players", filter: `room_id=eq.${room.id}` },
-          () => void refresh(),
+          () => refresh(),
+        )
+        .on(
+          "postgres_changes",
+          { event: "UPDATE", schema: "public", table: "rooms", filter: `id=eq.${room.id}` },
+          () => refresh(),
         )
         .subscribe();
     } catch {
-      // env未設定などでRealtimeが使えない場合は無視（後で必須化）
+      // env 未設定など（ローカルで Supabase が無い場合）
     }
-
     return () => {
-      cancelled = true;
       channel?.unsubscribe();
     };
-  }, [room.id]);
+  }, [room.id, refresh]);
 
-  const displayPlayers = useMemo(() => realtimePlayers, [realtimePlayers]);
+  // 参加者が揃ってオーナーが開始したら、待機中の全員をゲーム画面へ移す。
+  // Realtime（rooms.status）を主、3秒ポーリングを保険にする。
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (room.status === "in_game") {
+      navigate(href("/game/:roomID", { roomID: room.code }));
+    }
+  }, [room.status, room.code, navigate]);
+
+  // 対戦画面で使う音源を先にブラウザキャッシュへ載せる。
+  // 音源が未配置でも 404 で終わるだけで、画面は落とさない。
+  useEffect(() => {
+    const urls = [bgmPath(), ...PRELOAD_CUES.map((id) => sfxPath(id))];
+    for (const url of urls) void fetch(url).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (room.status === "in_game") return;
+    let cancelled = false;
+
+    const check = async () => {
+      try {
+        const supabase = supabaseBrowser();
+        const { data } = await supabase.from("rooms").select("status").eq("id", room.id).limit(1);
+        if (cancelled) return;
+        const rows = (data ?? []) as Array<{ status?: string }>;
+        if (rows[0]?.status === "in_game") refresh();
+      } catch {
+        // env 未設定など
+      }
+    };
+
+    const timer = window.setInterval(check, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [room.status, room.id, refresh]);
+
+  const displayPlayers = players;
+
+  /** 待機室の操作ログ。試合前なので game_id は null。 */
+  const logRoomUi = (controlId: string, payload: Record<string, unknown> = {}) => {
+    uiLogger().log({
+      screen: "room",
+      controlId,
+      actionId: uiLogger().newActionId(),
+      roomId: room.id,
+      gameId: null,
+      payload,
+    });
+  };
 
   return (
     <PageShell>
       <header className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-zinc-300">Room</p>
+          <p className="text-xs font-medium text-table-ink-muted">Room</p>
           <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">
-            Room #{room.publicId}
+            Room #{room.code}
           </h1>
         </div>
         <div className="flex items-center gap-2">
+          <BgmToggle screen="room" roomId={room.id} />
           <Link to={href("/")}>
             <Button variant="secondary" size="sm" type="button">
               Home
             </Button>
           </Link>
-          <Link to={href("/game/:roomID", { roomID: room.publicId })}>
+          <Link to={href("/game/:roomID", { roomID: room.code })}>
             <Button variant="ghost" size="sm" type="button">
               Game
             </Button>
@@ -207,41 +224,75 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
         <Card className="lg:col-span-2">
           <CardHeader className="flex items-start justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100">参加メンバー</h2>
-              <p className="mt-1 text-sm text-zinc-300">最大4人</p>
+              <h2 className="text-sm font-semibold text-table-ink">参加メンバー</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">最大5人（5人対戦まで）</p>
             </div>
             <div className="flex items-center gap-2">
-              <Badge tone={room.status === "waiting" ? "success" : room.status === "in_game" ? "info" : "neutral"}>
-                {room.status === "waiting" ? "募集中" : room.status === "in_game" ? "対戦中" : "終了"}
+              <Badge
+                tone={
+                  room.status === "waiting"
+                    ? "success"
+                    : room.status === "in_game"
+                      ? "info"
+                      : "neutral"
+                }
+              >
+                {room.status === "waiting"
+                  ? "募集中"
+                  : room.status === "in_game"
+                    ? "対戦中"
+                    : "終了"}
               </Badge>
-              <Badge tone={displayPlayers.length >= 4 ? "danger" : "neutral"}>{displayPlayers.length}/4</Badge>
+              <Badge tone="neutral">{displayPlayers.length}/5</Badge>
             </div>
           </CardHeader>
 
           <CardContent>
-            <ul className="grid gap-2 sm:grid-cols-2">
-              {displayPlayers.map((p) => {
+            {/* 5 席を常に表示し、空きは dashed で示す（Figma の席チップ） */}
+            <ul className="grid grid-cols-5 gap-2" data-testid="seat-list">
+              {SEAT_SLOTS.map((slot, i) => {
+                const p = displayPlayers[i];
+                if (!p) {
+                  return (
+                    <li
+                      key={`empty-${slot}`}
+                      className="flex h-[110px] flex-col items-center justify-center gap-2 rounded-list border border-dashed border-table-border bg-table-sunken text-[12px] text-table-ink-muted"
+                    >
+                      <span className="text-[10px] font-bold tracking-[0.08em]">SEAT {i + 1}</span>
+                      空き
+                    </li>
+                  );
+                }
                 const isMe = p.playerId === playerId;
                 return (
                   <li
                     key={p.playerId}
                     className={[
-                      "rounded-2xl bg-black/30 p-4 ring-1 ring-white/10",
-                      isMe ? "ring-sky-400/30" : "",
+                      "flex h-[110px] flex-col items-center justify-center gap-2 rounded-list border px-2 text-center",
+                      isMe
+                        ? "border-2 border-table-accent bg-table-seat"
+                        : "border-table-border bg-table-pill",
                     ].join(" ")}
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-zinc-100">
-                          {p.playerId}
-                          {isMe ? <span className="ml-2 text-xs text-sky-200">(You)</span> : null}
-                        </p>
-                        <p className="mt-1 text-xs text-zinc-400">
-                          {p.isOwner ? "Owner" : "Player"}
-                        </p>
-                      </div>
-                      {p.isOwner ? <Badge tone="warning">Owner</Badge> : null}
-                    </div>
+                    {p.isOwner ? (
+                      <span className="rounded-badge bg-table-pill px-2 py-0.5 text-[10px] font-bold tracking-[0.08em] text-table-accent">
+                        HOST
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold tracking-[0.08em] text-table-ink-muted">
+                        SEAT {i + 1}
+                      </span>
+                    )}
+                    <p className="w-full truncate text-[15px] font-bold text-table-ink">
+                      {p.displayName}
+                    </p>
+                    <span
+                      className="rounded-chip bg-table-sunken px-2 py-0.5 text-[10px] font-bold text-table-ink-muted"
+                      data-testid="seat-wins"
+                    >
+                      {`勝利 ${p.wins}`}
+                    </span>
+                    {isMe ? <span className="text-[11px] text-table-accent">あなた</span> : null}
                   </li>
                 );
               })}
@@ -249,86 +300,68 @@ export default function RoomRoute({ loaderData }: Route.ComponentProps) {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">使用デッキ</h2>
-            <p className="mt-1 text-sm text-zinc-300">この部屋で使うデッキ</p>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="rounded-xl bg-black/30 p-4 ring-1 ring-white/10">
-              {room.selectedDeck ? (
-                <>
-                  <p className="text-sm font-semibold text-zinc-100">{room.selectedDeck.name}</p>
-                  <p className="mt-1 text-xs text-zinc-400">
-                    ベース: {room.selectedDeck.baseTemplateName}
-                  </p>
-                </>
-              ) : (
-                <p className="text-sm text-zinc-400">デッキが未選択です。</p>
-              )}
-            </div>
+        <div className="space-y-4">
+          <InviteCard code={room.code} />
 
-            {me.isOwner ? (
-              <div className="space-y-2">
-                {availableDecks.map((deck) => (
-                  <Form method="post" key={deck.id}>
-                    <input type="hidden" name="intent" value="select_deck" />
-                    <input type="hidden" name="playerDeckId" value={deck.id} />
-                    <Button
-                      variant={room.selectedDeck?.id === deck.id ? "primary" : "secondary"}
-                      className="w-full justify-between"
-                      type="submit"
-                      disabled={room.status !== "waiting"}
-                    >
-                      <span>{deck.name}</span>
-                      <span className="text-xs opacity-80">{deck.baseTemplateName}</span>
-                    </Button>
-                  </Form>
-                ))}
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-table-ink">デッキ</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">全員が同じ固定デッキで対戦します</p>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-btn border border-table-border bg-table-surface p-4">
+                <p className="text-sm font-semibold text-table-ink">ノーマルデッキ（固定）</p>
+                <p className="mt-1 text-xs text-table-ink-muted">
+                  赤・緑・青 × 0〜9 を各2枚の60枚。選択・編集はできません。
+                </p>
               </div>
-            ) : null}
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader>
-            <h2 className="text-sm font-semibold text-zinc-100">操作</h2>
-            <p className="mt-1 text-sm text-zinc-300">開始はオーナーのみ</p>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Form method="post" className="contents">
-              <input type="hidden" name="intent" value="start_game" />
-              <Button
-                variant="primary"
-                className="w-full"
-                type="submit"
-                disabled={
-                  !me.isOwner ||
-                  displayPlayers.length < 2 ||
-                  room.status !== "waiting" ||
-                  !room.selectedDeck
-                }
-              >
-                ゲーム開始
-              </Button>
-            </Form>
+          <Card>
+            <CardHeader>
+              <h2 className="text-sm font-semibold text-table-ink">操作</h2>
+              <p className="mt-1 text-sm text-table-ink-muted">開始はオーナーのみ</p>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Form method="post" className="contents">
+                <input type="hidden" name="intent" value="start_game" />
+                <Button
+                  variant="primary"
+                  className="w-full"
+                  type="submit"
+                  onClick={() => logRoomUi("start-game", { playerCount: displayPlayers.length })}
+                  disabled={!me.isOwner || displayPlayers.length < 2 || room.status !== "waiting"}
+                >
+                  ゲーム開始
+                </Button>
+              </Form>
 
-            <Form method="post" className="contents">
-              <input type="hidden" name="intent" value="leave_room" />
-              <Button variant="danger" className="w-full" type="submit">
-                退出
-              </Button>
-            </Form>
+              <Form method="post" className="contents">
+                <input type="hidden" name="intent" value="leave_room" />
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  type="submit"
+                  onClick={() =>
+                    logRoomUi("leave-room", {
+                      phase: leaveRoomPhase(room.status === "in_game" ? "playing" : null),
+                    })
+                  }
+                >
+                  退出
+                </Button>
+              </Form>
 
-            <div className="rounded-xl bg-white/5 p-4 ring-1 ring-white/10">
-              <p className="text-xs text-zinc-300">
-                オーナーは使用デッキを選択してからゲームを開始できます。
-              </p>
-            </div>
-          </CardContent>
-        </Card>
+              <div className="rounded-btn bg-table-pill p-4 border border-table-border">
+                <p className="text-xs text-table-ink-muted">
+                  2人以上そろえばオーナーが開始できます。デッキは全員ノーマル固定です。
+                </p>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
       </section>
     </PageShell>
   );
 }
-

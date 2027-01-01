@@ -8,6 +8,7 @@
     "deploy": "yarn run build && wrangler deploy",
     "dev": "react-router dev --port 5173 --strictPort",
     "postinstall": "npm run cf-typegen",
+    "test": "vitest run --config vitest.config.ts",
     "preview": "yarn run build && vite preview --port 4173 --strictPort",
     "typecheck": "npm run cf-typegen && react-router typegen && tsc -b",
     "lint": "npx biome check .",
@@ -36,6 +37,7 @@
     "typescript": "^5.9.3",
     "vite": "^7.3.1",
     "vite-tsconfig-paths": "^6.1.1",
+    "vitest": "^3.2.4",
     "wrangler": "^4.65.0"
   }
 }

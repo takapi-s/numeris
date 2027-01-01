@@ -14,3 +14,4 @@ export { roomPlayers } from "./room_players";
 export { games } from "./games";
 export { gameEvents } from "./game_events";
 export { gameEventTypeEnum } from "./game_events";
+export { uiEvents } from "./ui_events";
